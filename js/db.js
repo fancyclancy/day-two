@@ -1,0 +1,101 @@
+// Day Two's storage: one IndexedDB database on this phone. Nothing here ever leaves the device.
+//   journals  {id, name, color, order, created}
+//   entries   {id, journalId, at (ms), day ('YYYY-MM-DD', local), title, text, tags[], media[],
+//              loc {lat, lon, place, area, country} | null, weather {temp, code, day} | null, created, updated}
+//   media     {id, entryId, kind ('audio' | 'photo'), mime, blob, ...}   (phase 2 onwards)
+//   meta      {key, value}
+
+const NAME = 'day-two', VERSION = 1;
+let dbp = null;
+
+function open() {
+  return dbp ||= new Promise((resolve, reject) => {
+    const req = indexedDB.open(NAME, VERSION);
+    req.onupgradeneeded = () => {
+      const d = req.result;
+      if (!d.objectStoreNames.contains('journals')) d.createObjectStore('journals', { keyPath: 'id' });
+      if (!d.objectStoreNames.contains('entries')) {
+        const s = d.createObjectStore('entries', { keyPath: 'id' });
+        s.createIndex('at', 'at');
+        s.createIndex('day', 'day');
+        s.createIndex('journalId', 'journalId');
+      }
+      if (!d.objectStoreNames.contains('media')) d.createObjectStore('media', { keyPath: 'id' }).createIndex('entryId', 'entryId');
+      if (!d.objectStoreNames.contains('meta')) d.createObjectStore('meta', { keyPath: 'key' });
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+    req.onblocked = () => reject(new Error('Close Day Two in your other tabs, then reopen it.'));
+  });
+}
+const done = (req) => new Promise((res, rej) => { req.onsuccess = () => res(req.result); req.onerror = () => rej(req.error); });
+async function store(name, mode = 'readonly') { return (await open()).transaction(name, mode).objectStore(name); }
+
+export const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+const pad = (n) => String(n).padStart(2, '0');
+export const dayKey = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+
+// ---- journals (a handful, so they live in memory once read)
+let journalCache = null;
+export const JOURNAL_COLORS = ['teal', 'terracotta', 'lavender', 'ochre', 'oxblood', 'sage', 'pink', 'jade', 'slate', 'ink'];
+const SEED = [['Personal', 'teal'], ['Travel', 'terracotta'], ['Dreams', 'lavender']];
+
+export async function journals() {
+  if (journalCache) return journalCache;
+  let all = await done((await store('journals')).getAll());
+  if (!all.length) {
+    const s = await store('journals', 'readwrite');
+    all = SEED.map(([name, color], order) => ({ id: uid(), name, color, order, created: Date.now() }));
+    await Promise.all(all.map(j => done(s.put(j))));
+  }
+  return journalCache = all.sort((a, b) => a.order - b.order);
+}
+export async function journal(id) { const all = await journals(); return all.find(j => j.id === id) || all[0]; }
+export async function saveJournal(j) {
+  await done((await store('journals', 'readwrite')).put(j));
+  journalCache = null;
+  return j;
+}
+export async function addJournal(name, color) {
+  const all = await journals();
+  return saveJournal({ id: uid(), name, color, order: all.length, created: Date.now() });
+}
+
+// ---- entries
+export function newEntry(journalId, at = Date.now()) {
+  return { id: uid(), journalId, at, day: dayKey(at), title: '', text: '', tags: [], media: [], loc: null, weather: null, created: Date.now(), updated: Date.now() };
+}
+export const isEmpty = (e) => !e.title.trim() && !e.text.trim() && !e.media.length;
+export async function entry(id) { return done((await store('entries')).get(id)); }
+export async function saveEntry(e) {
+  e.day = dayKey(e.at);
+  e.updated = Date.now();
+  await done((await store('entries', 'readwrite')).put(e));
+  return e;
+}
+export async function deleteEntry(id) {
+  const d = await open();
+  const t = d.transaction(['entries', 'media'], 'readwrite');
+  t.objectStore('entries').delete(id);
+  const media = t.objectStore('media');
+  const keys = await done(media.index('entryId').getAllKeys(id));
+  keys.forEach(k => media.delete(k));
+  await new Promise((res, rej) => { t.oncomplete = res; t.onerror = () => rej(t.error); });
+}
+// entries between two times, newest first
+export async function entriesBetween(from, to) {
+  const all = await done((await store('entries')).index('at').getAll(IDBKeyRange.bound(from, to)));
+  return all.reverse();
+}
+export async function allEntries() { return (await done((await store('entries')).index('at').getAll())).reverse(); }
+export async function countEntries() { return done((await store('entries')).count()); }
+
+// ---- small settings, kept in IndexedDB beside the entries so an export carries them
+export async function getMeta(key, fallback = null) { const r = await done((await store('meta')).get(key)); return r ? r.value : fallback; }
+export async function setMeta(key, value) { await done((await store('meta', 'readwrite')).put({ key, value })); }
+
+// Ask the browser to keep our data even under storage pressure (Home Screen apps are already exempt
+// from Safari's 7-day rule; this is the belt to that braces). Asked once, after the first entry.
+export async function persist() {
+  try { if (navigator.storage?.persist && !(await navigator.storage.persisted())) await navigator.storage.persist(); } catch {}
+}
