@@ -64,7 +64,7 @@ Quick capture: press and hold **+** to start a voice memo straight away.
 
 ## Build order
 
-1. **Shell**: PWA, launch screen, icon, IndexedDB model (journals, entries, media), Today list, entry editor, location + weather. **Built 2026-12-11** (see `CLAUDE.md`); not yet published.
+1. **Shell**: PWA, launch screen, icon, IndexedDB model (journals, entries, media), Today list, entry editor, location + weather. **Built and published 2026-12-11** (see `CLAUDE.md`).
 2. **Voice memos**: recorder sheet, waveform playback, Whisper transcription worker.
 3. **Calendar**: year grid → month → day.
 4. **Map**: paper style, clustered journal pins, entry sheet.

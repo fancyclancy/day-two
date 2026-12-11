@@ -5,7 +5,14 @@ Personal journal PWA modelled on Day One. Plain HTML/CSS/JS in `app/` (no build 
 ## Running it
 
 - Preview: the `day-two` entry in `../.claude/launch.json` runs `pipeline/serve.py` on port 8791 (a static server that sends `Cache-Control: no-store`, so a reload always shows the latest edit).
-- The service worker is **not registered on localhost** (a cached shell hides edits); add `?sw` to the URL to test it there. Bump `SHELL` in `app/sw.js` whenever a shell file changes, and add new files to `SHELL_FILES`.
+- The service worker is **not registered on localhost** (a cached shell hides edits); add `?sw` to the URL to test it there, then unregister it again (an existing registration keeps serving the cached shell). Bump `SHELL` in `app/sw.js` whenever a shell file changes, and add new files to `SHELL_FILES`.
+- The Claude app's built-in browser refuses service workers on outside sites (Oppslag's too), so the live site can't be checked for offline support there; test the worker on localhost with `?sw`.
+
+## Publishing (ask the owner first)
+
+Public repo `fancyclancy/day-two`, live at https://fancyclancy.github.io/day-two/ from the `gh-pages` branch, which holds `app/` only. `design/inspiration/` (other people's images) is gitignored and stays local. To publish: commit on `main`, then
+
+    git subtree split --prefix app -b gh-pages && git push origin main gh-pages
 
 ## Files
 
