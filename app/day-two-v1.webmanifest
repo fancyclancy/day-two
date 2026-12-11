@@ -1,0 +1,15 @@
+{
+  "name": "Day Two",
+  "short_name": "Day Two",
+  "description": "A private journal that lives on your phone",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#F2EADB",
+  "theme_color": "#F2EADB",
+  "icons": [
+    { "src": "icons/dt3-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/dt3-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/dt3-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

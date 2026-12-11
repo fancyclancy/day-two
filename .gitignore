@@ -1,0 +1,5 @@
+__pycache__/
+.DS_Store
+.claude/
+# reference images by other people: kept locally, not published
+design/inspiration/
