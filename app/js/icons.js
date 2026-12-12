@@ -24,6 +24,9 @@ const P = {
   rain: `<path d="${CLOUD}" transform="translate(0 -3)"/><path d="m8.5 18-1 2.5M12.5 18l-1 2.5M16.5 18l-1 2.5"/>`,
   snow: `<path d="${CLOUD}" transform="translate(0 -3)"/><path d="M8 19h.01M12 20.5h.01M16 19h.01" stroke-width="2.6"/>`,
   storm: `<path d="${CLOUD}" transform="translate(0 -3)"/><path d="m12.5 16-2 3h3l-2 3"/>`,
+  play: '<path d="M8 5.8v12.4a.8.8 0 0 0 1.2.7l10-6.2a.8.8 0 0 0 0-1.4l-10-6.2A.8.8 0 0 0 8 5.8Z" fill="currentColor"/>',
+  pause: '<rect x="6.5" y="5" width="3.6" height="14" rx="1" fill="currentColor"/><rect x="13.9" y="5" width="3.6" height="14" rx="1" fill="currentColor"/>',
+  lines: '<path d="M4.5 7h15M4.5 12h15M4.5 17h9"/>',
   more: '<circle cx="5.5" cy="12" r="1.1" fill="currentColor"/><circle cx="12" cy="12" r="1.1" fill="currentColor"/><circle cx="18.5" cy="12" r="1.1" fill="currentColor"/>',
 };
 export const icon = (name, size) => svg(P[name] || '', size);
