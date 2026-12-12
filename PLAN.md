@@ -56,7 +56,7 @@ Quick capture: press and hold **+** to start a voice memo straight away.
 - **Recording:** `MediaRecorder` (iOS records AAC in `audio/mp4`), stored as blobs in IndexedDB with precomputed waveform peaks. Requires HTTPS (GitHub Pages) or localhost.
 - **Transcription:** transformers.js 4.3.2 (pinned jsDelivr URL, kept offline by the service worker) running `Xenova/whisper-base.en` (q8 ONNX, ~80 MB with the WebAssembly runtime) in a module Web Worker. Audio is decoded at 16 kHz with `OfflineAudioContext` (box-resampled when the browser won't decode at that rate). Model and runtime are cached by transformers.js in the Cache API (`transformers-cache`). Runs in the background; the memo shows "Transcribing…" until done.
 - **Location + weather:** Geolocation when an entry is created (toggle). Place name from OpenStreetMap Nominatim; weather from Open-Meteo (both free, no key). Only the coordinates are sent, never entry content. Editable/removable per entry.
-- **Map:** MapLibre GL JS with OpenFreeMap vector tiles and a custom quiet paper style; built-in GeoJSON clustering. Needs a connection to load tiles (no offline map).
+- **Map:** MapLibre GL JS 6.22.0 (pinned jsDelivr URL, loaded the first time the map opens) with OpenFreeMap vector tiles and a custom quiet paper style; built-in GeoJSON clustering. Needs a connection to load tiles (no offline map).
 - **Photos:** file picker / camera, resized to 2048 px plus a thumbnail; EXIF date and GPS used when present.
 - **Lock:** WebAuthn platform credential with user verification (Face ID prompt); passcode stored as a PBKDF2 hash. A gate against casual snooping, not encryption.
 - **Storage:** IndexedDB, `navigator.storage.persist()` requested. Home Screen apps aren't subject to Safari's 7-day eviction, but export is the real backup.
@@ -67,7 +67,7 @@ Quick capture: press and hold **+** to start a voice memo straight away.
 1. **Shell**: PWA, launch screen, icon, IndexedDB model (journals, entries, media), Today list, entry editor, location + weather. **Built and published 2026-12-11** (see `CLAUDE.md`).
 2. **Voice memos**: recorder sheet, waveform playback, Whisper transcription worker. **Built 2026-12-12** (see `CLAUDE.md`). The model is opt-in: the first Transcribe tap explains the ~80 MB one-time download; after that every new memo transcribes by itself.
 3. **Calendar**: year grid → month → day. **Built 2026-12-12** (see `CLAUDE.md`). The chosen day's entries sit under the month grid rather than on a page of their own; photo thumbnails on days wait for photos (phase 5).
-4. **Map**: paper style, clustered journal pins, entry sheet.
+4. **Map**: paper style, clustered journal pins, entry sheet. **Built 2026-12-12** (see `CLAUDE.md`). Tapping a cluster zooms in to it rather than opening a sheet; a pin opens the sheet of its entries.
 5. **Timeline**, photos, tags, search, On This Day.
 6. **Lock**, export/import with Markdown, settings.
 7. **Polish** with Impeccable + taste: motion, transitions, accessibility (contrast check), then publish.

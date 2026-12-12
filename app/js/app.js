@@ -7,6 +7,7 @@ import { icon } from './icons.js';
 import { WAVE } from './motifs.js';
 import * as voice from './voice.js';
 import * as transcribe from './transcribe.js';
+import { createMap } from './map.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -78,10 +79,12 @@ const routes = [
   [/^#?\/?$/, () => viewToday()],
   [/^#\/e\/([\w-]+)$/, (m) => viewEntry(m[1])],
   [/^#\/cal(?:\/(\d{4}))?$/, (m) => viewYear(m[1] ? +m[1] : new Date().getFullYear())],
+  [/^#\/map(?:\/([\w-]+))?$/, (m) => viewMap(m[1] || null)],
   [/^#\/cal\/(\d{4})-(\d{2})$/, (m) => +m[2] >= 1 && +m[2] <= 12 ? viewMonth(+m[1], +m[2] - 1) : nav(`#/cal/${m[1]}`)],
 ];
-// how deep a page sits: Today 0, year 1, month 2, entry 3 (deeper slides in from the right)
-const depth = (hash) => /^#\/e\//.test(hash) ? 3 : /^#\/cal\/\d{4}-\d{2}$/.test(hash) ? 2 : /^#\/cal/.test(hash) ? 1 : 0;
+// how deep a page sits: Today 0, year and map 1, month 2, entry 3, an entry's place on the map 4
+// (deeper slides in from the right)
+const depth = (hash) => /^#\/map\/./.test(hash) ? 4 : /^#\/map/.test(hash) ? 1 : /^#\/e\//.test(hash) ? 3 : /^#\/cal\/\d{4}-\d{2}$/.test(hash) ? 2 : /^#\/cal/.test(hash) ? 1 : 0;
 const navStack = [location.hash || '#/'];
 const scrollMem = new Map();
 let lastHash = location.hash || '#/';
@@ -361,7 +364,7 @@ async function viewToday() {
   }
   view().innerHTML = `
     <header class="t-greet"><div><h1>${greeting()}</h1><p>${todayCount ? `${plural(todayCount, 'entry', 'entries')} today` : 'Nothing written yet today'}</p></div>
-      <a class="round outline" href="#/cal/${new Date(now).getFullYear()}" aria-label="Calendar">${icon('cal', 20)}</a></header>
+      <nav class="hbtns" aria-label="Views"><a class="round outline" href="#/map" aria-label="Map">${icon('map', 20)}</a><a class="round outline" href="#/cal/${new Date(now).getFullYear()}" aria-label="Calendar">${icon('cal', 20)}</a></nav></header>
     <div class="filters" role="group" aria-label="Show">
       ${FILTERS.map(([k, label]) => `<button class="pill" data-filter="${k}" aria-pressed="${k === filter}">${label}</button>`).join('')}
       <button class="round outline" data-act="new" aria-label="New entry">${icon('plus', 20)}</button>
@@ -579,6 +582,124 @@ async function viewMonth(y, m) {
     sx = null;
     if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.6) step(dx < 0 ? 1 : -1);
   }, { passive: true });
+}
+
+// ------------------------------------------------------------------ MAP
+// Every entry with a place, as a pin in its journal's colour (a number when several entries share the
+// place); nearby pins gather into ink clusters that zoom in when tapped. A pin opens a sheet with its
+// entries, and the pin being looked at turns into the sail. The map itself is made once and kept, so
+// coming back from an entry finds it where it was.
+let mapApi = null, mapEl = null, mapFitted = false, mapFilter = 'all';
+const darkMQ = matchMedia('(prefers-color-scheme: dark)');
+darkMQ.addEventListener?.('change', () => mapApi?.setDark(darkMQ.matches));
+
+// entries within ~100 m of each other count as one place (the place-name cache uses the same rounding)
+function placesFrom(list, jOf) {
+  const groups = new Map();
+  for (const e of list) {
+    const k = `${e.loc.lat.toFixed(3)},${e.loc.lon.toFixed(3)}`;
+    let g = groups.get(k);
+    if (!g) groups.set(k, g = { pid: k, lat: e.loc.lat, lon: e.loc.lon, es: [] });
+    g.es.push(e);
+  }
+  return [...groups.values()].map(g => ({ ...g, n: g.es.length, color: jOf(topJournal(tally(g.es, () => 0).get(0).j)).color, label: geo.placeLine(g.es[0].loc) }));
+}
+
+async function viewMap(focusId) {
+  document.body.dataset.page = 'map';
+  backTarget = focusId ? `#/e/${focusId}` : '#/';
+  const [all, journals] = await Promise.all([db.allEntries(), db.journals()]);
+  const byId = new Map(journals.map(j => [j.id, j]));
+  const jOf = (id) => byId.get(id) || journals[0];
+  const located = all.filter(e => e.loc && Number.isFinite(e.loc.lat) && Number.isFinite(e.loc.lon));
+  const used = journals.filter(j => located.some(e => e.journalId === j.id));
+  if (mapFilter !== 'all' && !used.some(j => j.id === mapFilter)) mapFilter = 'all';
+  const focus = focusId && located.find(e => e.id === focusId);
+  if (focus) mapFilter = 'all';
+  view().innerHTML = `
+    <div class="map-wrap" data-hswipe></div>
+    <div class="mapbar">
+      <button class="round float" data-act="back" aria-label="Back">${icon('back')}</button>
+      ${used.length > 1 ? `<div class="mfilters" role="group" aria-label="Journal" data-hswipe>
+        <button class="pill" data-j="all" aria-pressed="${mapFilter === 'all'}">All</button>
+        ${used.map(j => `<button class="pill j-${j.color}" data-j="${j.id}" aria-pressed="${mapFilter === j.id}"><span class="dot"></span>${h(j.name)}</button>`).join('')}</div>` : ''}
+    </div>
+    <div class="map-note" role="status" hidden></div>`;
+  const wrap = $('.map-wrap'), note = $('.map-note');
+  const showNote = (title, text, retry = false) => {
+    note.hidden = false;
+    note.innerHTML = `<h2>${title}</h2><p>${text}</p>${retry ? '<button class="pill sm" data-act="retry">Try again</button>' : ''}`;
+  };
+  view().onclick = (ev) => {
+    const b = ev.target.closest('[data-act],[data-j]'); if (!b) return;
+    if (b.dataset.act === 'back') return goBack();
+    if (b.dataset.act === 'retry') return viewMap(focusId);
+    if (b.dataset.j && b.dataset.j !== mapFilter) {
+      mapFilter = b.dataset.j;
+      $$('.mfilters .pill').forEach(x => x.setAttribute('aria-pressed', x === b));
+      const ps = current();
+      mapApi?.setPlaces(ps);
+      mapApi?.fit(ps, { animate: !reducedMotion() });
+    }
+  };
+  const current = () => placesFrom(mapFilter === 'all' ? located : located.filter(e => e.journalId === mapFilter), jOf);
+
+  mapEl ||= Object.assign(document.createElement('div'), { className: 'map-canvas' });
+  wrap.appendChild(mapEl);
+  cleanup = () => { closeSheet(true); mapEl?.remove(); };
+  // the page shows at once; the map library (first time) and its tiles arrive behind it
+  startMap();
+  async function startMap() {
+    if (!mapApi) {
+      if (!navigator.onLine) { showNote('The map needs a connection', 'Your entries are all here; the map itself is drawn from the internet. Try again when you are online.', true); return; }
+      try {
+        const here = hereCache()?.loc;
+        const start = focus ? { center: [focus.loc.lon, focus.loc.lat], zoom: 13 } : !located.length && here ? { center: [here.lon, here.lat], zoom: 10 } : {};
+        mapApi = await createMap(mapEl, { dark: darkMQ.matches, ...start, onPlace: (pid) => openPlace(pid) });
+      } catch (err) {
+        console.warn(err);
+        mapEl.remove(); mapEl = null;
+        showNote('The map didn\'t load', 'It needs a connection the first time. Check you are online and try again.', true);
+        return;
+      }
+    } else requestAnimationFrame(() => mapApi.resize());
+    if (document.body.dataset.page !== 'map') return;   // left while the map was loading
+
+    const places = current();
+    await mapApi.ready;
+    mapApi.setPlaces(places);
+    if (focus) {
+      const pid = placesFrom([focus], jOf)[0].pid;
+      mapApi.focus(focus.loc.lat, focus.loc.lon);
+      mapApi.select(pid);
+    } else {
+      mapApi.select(null);
+      if (!mapFitted) mapApi.fit(places);
+    }
+    mapFitted = true;
+    if (!located.length) showNote('No places yet', settings.autoLocation
+      ? 'Entries you write with a place show up here. Day Two adds where you are when you start an entry.'
+      : 'Entries with a place show up here. Add one from the place button at the top of an entry.');
+  }
+
+  function openPlace(pid) {
+    const g = current().find(p => p.pid === pid); if (!g) return;
+    mapApi.select(pid);
+    const first = g.es[g.es.length - 1].at, last = g.es[0].at;
+    const month = (t) => fmt(t, { month: 'long', year: 'numeric' });
+    const when = startOfDay(first) === startOfDay(last) ? fmt(last, { day: 'numeric', month: 'long', year: 'numeric' })
+      : month(first) === month(last) ? month(last) : `${fmt(first, { month: 'short', year: 'numeric' })} – ${fmt(last, { month: 'short', year: 'numeric' })}`;
+    // cards under their days, newest first, as on Today's "All"
+    let day = null, list = '';
+    for (const e of g.es) {
+      if (e.day !== day) { day = e.day; list += `<div class="dayhead"><b>${h(dayLabel(e.at))}</b></div>`; }
+      list += cardHTML(e, jOf(e.journalId));
+    }
+    sheet(`<h2>${h(g.label || 'A place without a name')}</h2>
+      <p class="sub num">${plural(g.n, 'entry', 'entries')} · ${h(when)}</p>
+      <div class="cards">${list}</div>`,
+    { onClose: () => { if (document.body.dataset.page === 'map') mapApi.select(focus ? placesFrom([focus], jOf)[0].pid : null); } });
+  }
 }
 
 // ------------------------------------------------------------------ ENTRY EDITOR
@@ -1025,6 +1146,7 @@ async function placeSheet(e) {
     <p class="sub">${place ? [w ? `${w.temp} · ${w.label}` : '', e.loc.country].filter(Boolean).map(h).join(' · ') : 'Add where you are to this entry.'}</p>
     <ul class="opts">
       <li><button class="opt" data-p="here">${icon('locate')}Use where I am now</button></li>
+      ${place && !e.isNew ? `<li><button class="opt" data-p="map">${icon('map')}Show on map</button></li>` : ''}
       ${place ? `<li><button class="opt" data-p="remove">${icon('close')}Remove place and weather</button></li>` : ''}
     </ul>
     <label class="toggle-row"><span>Add place to new entries</span><input class="switch" type="checkbox" ${settings.autoLocation ? 'checked' : ''}></label>
@@ -1034,6 +1156,7 @@ async function placeSheet(e) {
     closeSheet();
     if (b.dataset.p === 'remove') { e.loc = null; e.weather = null; paintSide(e); if (!e.isNew) store(e); }
     if (b.dataset.p === 'here') locate(e, { fresh: true });
+    if (b.dataset.p === 'map') nav(`#/map/${e.id}`);
   });
   $('.switch', s.el).addEventListener('change', (ev) => { settings.autoLocation = ev.target.checked; saveSettings(); });
 }

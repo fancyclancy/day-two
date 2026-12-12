@@ -365,6 +365,55 @@ body.typing .ed-tools { display: none; }
 .dp-write { margin-top: var(--s4); }
 .dpanel .empty { padding-top: var(--s4); }
 
+/* ---------------------------------------------------------------- map
+   The map fills the screen; the back button and journal filters float over it (so they carry a shadow).
+   Pins are journal-colour discs ringed in paper, clusters are ink discs, the pin being looked at is the sail. */
+.hbtns { display: flex; gap: var(--s2); }
+body[data-page="map"] { overflow: hidden; }
+body[data-page="map"] #view { max-width: none; height: 100vh; height: 100dvh; padding: 0; overflow: hidden; }
+.map-wrap { position: absolute; inset: 0; background: #EDE4D2; }
+@media (prefers-color-scheme: dark) { .map-wrap { background: #171C1B; } }
+.map-wrap > .map-canvas { position: absolute; inset: 0; touch-action: none; }   /* beats MapLibre's own .maplibregl-map, which loads later */
+.mapbar { position: absolute; z-index: 2; top: calc(var(--safe-t) + 8px); left: 12px; right: 0; display: flex; align-items: center; gap: var(--s2); pointer-events: none; }
+.mapbar > * { pointer-events: auto; }
+.round.float { background: var(--card); box-shadow: var(--lift); }
+.mfilters { display: flex; gap: var(--s2); min-width: 0; overflow-x: auto; padding: 6px 12px 10px 2px; margin: -6px 0 -10px; scrollbar-width: none; }
+.mfilters::-webkit-scrollbar { display: none; }
+.mfilters .pill { background: var(--card); border-color: var(--card); box-shadow: 0 2px 10px rgba(27, 47, 44, .16); }
+.mfilters .pill[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+.mfilters .dot { width: 10px; height: 10px; }
+.map-note { position: absolute; z-index: 2; left: 12px; right: 12px; bottom: calc(var(--safe-b) + 28px); max-width: 520px; margin: 0 auto; padding: 16px 18px; border-radius: 22px; background: var(--card); box-shadow: var(--lift); }
+.map-note h2 { font-size: 17px; line-height: 22px; font-weight: 600; }
+.map-note p { margin-top: 4px; font-size: 15px; line-height: 21px; color: var(--ink-2); }
+.map-note .pill { margin-top: var(--s3); }
+
+.mk { line-height: 0; }
+.sheet .cards { margin-top: var(--s4); }
+.sheet .card .where { display: none; }   /* the sheet's title is the place */
+.mpin { position: relative; display: grid; place-items: center; width: 36px; height: 36px; }
+.mpin .disc { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--j); color: var(--on-j);
+  border: 2.5px solid var(--paper); box-shadow: 0 1px 5px rgba(20, 30, 28, .3); font-size: 13px; line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums;
+  transition: transform .12s ease, opacity .15s ease; }
+.mpin.many .disc { width: 30px; height: 30px; }
+.mpin:active .disc { transform: scale(.9); }
+.mpin .sail { position: absolute; left: 50%; bottom: 50%; width: 34px; height: 44px; margin-left: -17px; margin-bottom: -6px; opacity: 0; transform: scale(.3); transform-origin: 50% 100%;
+  transition: transform .4s var(--ease), opacity .15s ease; filter: drop-shadow(0 2px 4px rgba(20, 30, 28, .3)); pointer-events: none; }
+.mpin .sail .cloth { fill: var(--j); stroke: var(--paper); stroke-width: 2; stroke-linejoin: round; }
+.mpin .sail .hull { fill: var(--ink); stroke: var(--paper); stroke-width: 2; stroke-linejoin: round; }
+.mpin.sel { z-index: 2; }
+.mpin.sel .disc { opacity: 0; transform: scale(.4); }
+.mpin.sel .sail { opacity: 1; transform: none; }
+.maplibregl-marker:has(.sel) { z-index: 2; }
+.mclus { display: grid; place-items: center; width: var(--d); height: var(--d); border-radius: 50%; background: var(--ink); color: var(--paper);
+  border: 2.5px solid var(--paper); box-shadow: 0 2px 8px rgba(20, 30, 28, .3); font-size: 15px; line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums;
+  transition: transform .09s ease; }
+.mclus:active { transform: scale(.92); }
+/* the map's credit line, quietened to match */
+.map-wrap .maplibregl-ctrl-bottom-right { bottom: var(--safe-b); }
+.map-wrap .maplibregl-ctrl.maplibregl-ctrl-attrib { font: 11px/16px var(--font); background: color-mix(in srgb, var(--card) 88%, transparent); color: var(--ink-2); }
+.map-wrap .maplibregl-ctrl-attrib a { color: inherit; }
+@media (prefers-color-scheme: dark) { .map-wrap .maplibregl-ctrl-attrib-button { filter: invert(1); } }
+
 /* ---------------------------------------------------------------- sheets (they float: the one place with shadows) */
 .sheet-scrim { position: fixed; inset: 0; z-index: 50; background: var(--scrim); opacity: 0; transition: opacity .28s ease; }
 .sheet {
