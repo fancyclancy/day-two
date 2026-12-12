@@ -8,6 +8,9 @@ import { WAVE } from './motifs.js';
 import * as voice from './voice.js';
 import * as transcribe from './transcribe.js';
 import { createMap } from './map.js';
+import * as photos from './photos.js';
+import * as backup from './backup.js';
+import * as lock from './lock.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -81,10 +84,12 @@ const routes = [
   [/^#\/cal(?:\/(\d{4}))?$/, (m) => viewYear(m[1] ? +m[1] : new Date().getFullYear())],
   [/^#\/map(?:\/([\w-]+))?$/, (m) => viewMap(m[1] || null)],
   [/^#\/cal\/(\d{4})-(\d{2})$/, (m) => +m[2] >= 1 && +m[2] <= 12 ? viewMonth(+m[1], +m[2] - 1) : nav(`#/cal/${m[1]}`)],
+  [/^#\/search$/, () => viewSearch()],
+  [/^#\/settings$/, () => viewSettings()],
 ];
-// how deep a page sits: Today 0, year and map 1, month 2, entry 3, an entry's place on the map 4
-// (deeper slides in from the right)
-const depth = (hash) => /^#\/map\/./.test(hash) ? 4 : /^#\/map/.test(hash) ? 1 : /^#\/e\//.test(hash) ? 3 : /^#\/cal\/\d{4}-\d{2}$/.test(hash) ? 2 : /^#\/cal/.test(hash) ? 1 : 0;
+// how deep a page sits: Today 0, year, map, search and settings 1, month 2, entry 3, an entry's place on
+// the map 4 (deeper slides in from the right)
+const depth = (hash) => /^#\/map\/./.test(hash) ? 4 : /^#\/(map|search|settings)/.test(hash) ? 1 : /^#\/e\//.test(hash) ? 3 : /^#\/cal\/\d{4}-\d{2}$/.test(hash) ? 2 : /^#\/cal/.test(hash) ? 1 : 0;
 const navStack = [location.hash || '#/'];
 const scrollMem = new Map();
 let lastHash = location.hash || '#/';
@@ -100,7 +105,7 @@ async function route() {
   await c?.();
   closeSheet(true);
   landing = null;
-  view().onclick = view().onpointerdown = null;
+  view().onclick = view().onpointerdown = view().onchange = null;
   const hash = location.hash || '#/';
   for (const [re, fn] of routes) {
     const m = hash.match(re);
@@ -212,7 +217,7 @@ function setupGestures() {
   const stop = () => { document.removeEventListener('touchmove', onMove); g = null; };
   document.addEventListener('touchstart', (e) => {
     stop();
-    if (!MOBILE_NAV() || e.touches.length > 1 || depth(location.hash) === 0 || $('.sheet-wrap')) return;
+    if (!MOBILE_NAV() || e.touches.length > 1 || depth(location.hash) === 0 || $('.sheet-wrap') || $('#viewer') || lock.isLocked()) return;
     const t = e.touches[0];
     if (BROWSER_EDGE && t.clientX < 24) { browserSwipeAt = performance.now(); return; }
     if (ownsSideways(e.target) && document.activeElement === e.target) return;   // a focused field keeps its own drags
@@ -299,6 +304,9 @@ async function refreshHere(ask = false) {
 }
 
 // ------------------------------------------------------------------ TODAY
+// Today · This week · All. "All" is the Timeline: a month at a time, one coloured row per day with its
+// entries laid out by time. Today also shows On This Day (earlier years, same date) and, once a month,
+// a reminder to make a backup.
 const FILTERS = [['today', 'Today'], ['week', 'This week'], ['all', 'All']];
 let filter = sessionStorage.getItem('daytwo.filter') || 'today';
 let freshId = null;   // the entry just written: its card springs in once
@@ -318,20 +326,32 @@ function weatherSide(here, perm) {
   if (perm === 'denied') return `<div class="side">${now}<div class="place">Location is off</div></div>`;
   return `<div class="side"><button class="ask" data-act="here">${now}<b>${icon('locate', 16)}Add place</b></button></div>`;
 }
-function cardHTML(e, j) {
+// snippet: ready-made HTML for the excerpt line (search uses it to show the words that matched)
+function cardHTML(e, j, { snippet = null } = {}) {
   let title = e.title.trim(), body = e.text.trim();
   if (!title) { const lines = body.split('\n'); title = lines.shift().trim(); body = lines.join(' ').trim(); }
-  const has = (k) => e.media?.some(m => m.kind === k);
-  const memos = (e.media || []).filter(m => m.kind === 'audio');
+  const memos = (e.media || []).filter(m => m.kind === 'audio'), pics = (e.media || []).filter(m => m.kind === 'photo');
   if (!title && !body && memos.length) { title = memos.length > 1 ? `${memos.length} voice memos` : 'Voice memo'; body = memos.map(m => m.transcript).filter(Boolean).join(' '); }
+  if (!title && !body && pics.length) title = pics.length > 1 ? `${pics.length} photos` : 'Photo';
   const secs = memos.reduce((t, m) => t + (m.duration || 0), 0);
-  const marks = (memos.length ? `<span class="mk">${icon('mic')}<span class="num">${voice.clock(secs)}</span></span>` : '') + (has('photo') ? icon('photo') : '');
+  const marks = (memos.length ? `<span class="mk">${icon('mic')}<span class="num">${voice.clock(secs)}</span></span>` : '')
+    + (pics.length ? `<span class="thumbs">${pics.slice(0, 3).map(p => `<img data-thumb="${p.id}" alt="">`).join('')}${pics.length > 3 ? `<span class="num">+${pics.length - 3}</span>` : ''}</span>` : '');
   const place = geo.placeLine(e.loc);
+  const ex = snippet ?? (body ? h(body.replace(/\s+/g, ' ').slice(0, 220)) : '');
   return `<a class="card field j-${j.color}${e.id === freshId ? ' fresh' : ''}" href="#/e/${e.id}">
     <div class="top"><h2>${title ? h(title) : '<span class="untitled">Untitled</span>'}</h2><span class="time">${h(timeOf(e.at))}</span></div>
-    ${body ? `<p class="ex">${h(body.replace(/\s+/g, ' ').slice(0, 220))}</p>` : ''}
+    ${ex ? `<p class="ex">${ex}</p>` : ''}
     <div class="foot">${place ? `<span class="where">${icon('pin')}<span>${h(place)}</span></span>` : ''}${marks ? `<span class="marks">${marks}</span>` : ''}</div>
   </a>`;
+}
+// cards under day headings, newest first
+function groupedCards(list, jOf, opts) {
+  let day = null, out = '';
+  for (const e of list) {
+    if (e.day !== day) { day = e.day; out += `<div class="dayhead"><b>${h(dayLabel(e.at))}</b>${opts?.count ? `<span>${plural(list.filter(x => x.day === day).length, 'entry', 'entries')}</span>` : ''}</div>`; }
+    out += cardHTML(e, jOf(e.journalId), opts?.card?.(e));
+  }
+  return out;
 }
 async function entriesFor(f) {
   const now = Date.now();
@@ -346,34 +366,123 @@ function emptyHTML(f, total) {
     ['Your journal is empty', 'Everything you write stays on this phone.'];
   return `<div class="empty">${WAVE}<h2>${title}</h2><p>${text}</p><button class="btn inline" data-act="new">${icon('plus', 20)}Write an entry</button></div>`;
 }
+
+// ---- On This Day: entries written on this date in earlier years
+async function onThisDayHTML(jOf) {
+  const first = await db.firstAt(), now = new Date();
+  if (!first) return '';
+  const mmdd = db.dayKey(now.getTime()).slice(5), years = [];
+  for (let y = now.getFullYear() - 1; y >= new Date(first).getFullYear(); y--) {
+    const es = await db.entriesOnDay(`${y}-${mmdd}`);
+    if (es.length) years.push([y, es]);
+  }
+  if (!years.length) return '';
+  const ago = (y) => { const n = now.getFullYear() - y; return n === 1 ? 'A year ago' : `${n} years ago`; };
+  return `<section class="otd" aria-label="On this day">
+    <div class="otd-head">${icon('history', 20)}<h2>On this day</h2></div>
+    ${years.map(([y, es]) => `<div class="dayhead"><b class="num">${y}</b><span>${ago(y)}</span></div>
+      <div class="cards">${es.map(e => cardHTML(e, jOf(e.journalId))).join('')}</div>`).join('')}
+  </section>`;
+}
+
+// ---- the monthly backup reminder
+async function backupNudgeHTML(total) {
+  if (!total) return '';
+  const [last, snooze, first] = await Promise.all([db.getMeta('lastBackup', 0), db.getMeta('backupSnooze', 0), db.firstAt()]);
+  const now = Date.now();
+  if (snooze > now) return '';
+  const since = last || first;
+  if (!since || now - since < (last ? 30 : 7) * DAY) return '';
+  const days = Math.floor((now - last) / DAY);
+  return `<div class="nudge" role="note">
+    <div><b>Time for a backup</b><p>${last ? `Your last backup was ${plural(days, 'day')} ago.` : 'You haven\'t made a backup yet.'} Your journal lives only on this phone.</p></div>
+    <div class="acts"><button class="pill sm solid" data-act="backup">Back up now</button><button class="pill sm" data-act="snooze">Later</button></div></div>`;
+}
+
+// ---- the Timeline ("All")
+let tlMonth = sessionStorage.getItem('daytwo.tl') || db.dayKey(Date.now()).slice(0, 7);
+const monthKey = (ms) => db.dayKey(ms).slice(0, 7);
+const shortMonth = (key) => { const [y, m] = key.split('-').map(Number); return fmt(new Date(y, m - 1, 1).getTime(), { month: 'short' }).replace('.', ''); };
+function chipTitle(e) {
+  const t = e.title.trim() || e.text.trim().split('\n')[0].trim();
+  if (t) return t;
+  const memos = e.media.filter(m => m.kind === 'audio'), pics = e.media.filter(m => m.kind === 'photo');
+  return memos.length ? 'Voice memo' : pics.length ? (pics.length > 1 ? `${pics.length} photos` : 'Photo') : 'Untitled';
+}
+async function timelineHTML(jOf) {
+  // the arrows step to the next month that has something in it (this month is always there)
+  const nowKey = monthKey(Date.now());
+  const months = [...new Set([...(await db.entryDays()).map(d => d.slice(0, 7)), nowKey])].sort();
+  if (!months.includes(tlMonth)) tlMonth = months.filter(k => k <= tlMonth).pop() || months[0];
+  const at = months.indexOf(tlMonth), prev = months[at - 1], next = months[at + 1];
+  const [y, m] = tlMonth.split('-').map(Number);
+  const list = await db.entriesBetween(new Date(y, m - 1, 1).getTime(), new Date(y, m, 1).getTime() - 1);
+  let days = new Map();
+  for (const e of list) { if (!days.has(e.day)) days.set(e.day, []); days.get(e.day).push(e); }
+  const today = db.dayKey(Date.now());
+  if (today.startsWith(tlMonth) && !days.has(today)) days = new Map([[today, []], ...days]);
+  const yr = y === new Date().getFullYear() ? '' : `<span class="yr num">${y}</span>`;
+  const long = (k) => { const [yy, mm] = k.split('-').map(Number); return fmt(new Date(yy, mm - 1, 1).getTime(), { month: 'long', year: 'numeric' }); };
+  const side = (k) => !k ? '' : h(shortMonth(k)) + (k.slice(0, 4) !== tlMonth.slice(0, 4) ? ` <span class="num">’${k.slice(2, 4)}</span>` : '');
+  const sw = `<div class="tl-switch" role="group" aria-label="Month">
+    <span class="side">${side(prev)}</span>
+    <button class="step" data-tl="${prev || ''}" aria-label="${prev ? h(long(prev)) : 'No earlier entries'}"${prev ? '' : ' disabled'}>${icon('back', 18)}</button>
+    <h2 aria-live="polite"><span>${h(shortMonth(tlMonth))}</span>${yr}</h2>
+    <button class="step" data-tl="${next || ''}" aria-label="${next ? h(long(next)) : 'No later entries'}"${next ? '' : ' disabled'}>${icon('next', 18)}</button>
+    <span class="side">${side(next)}</span></div>`;
+  if (!days.size) return sw + `<div class="empty">${WAVE}<h2>Nothing written in ${h(fmt(new Date(y, m - 1, 1).getTime(), { month: 'long' }))}</h2><p>Step to another month, or write about a day from the calendar.</p></div>`;
+  const rows = [...days].map(([day, es]) => {
+    const t = parseDay(day);
+    const top = es.length ? jOf(topJournal(tally(es, () => 0).get(0).j)) : null;
+    const asc = [...es].sort((a, b) => a.at - b.at);
+    const items = asc.map(e => {
+      const jj = jOf(e.journalId), other = top && jj.id !== top.id;
+      return `<a class="tl-e" href="#/e/${e.id}"><span class="t num">${h(timeOf(e.at))}</span><span class="chip">${other ? `<i class="dot j-${jj.color}"></i>` : ''}${h(chipTitle(e).slice(0, 60))}</span></a>`;
+    }).join('');
+    const label = fmt(t, { weekday: 'long', day: 'numeric', month: 'long' });
+    return `<article class="tlrow ${top ? `field j-${top.color}` : 'blank'}${day === today ? ' is-today' : ''}">
+      <button class="tl-date" data-cal="${day}" aria-label="${h(label)} in the calendar">
+        <span class="wd">${h(fmt(t, { weekday: 'short' }).replace('.', ''))}</span><span class="dd num">${new Date(t).getDate()}</span><span class="mm">${h(shortMonth(day.slice(0, 7)))}</span></button>
+      <div class="tl-es">${items || '<p class="tl-none">Nothing written yet today</p>'}</div>
+      <button class="tl-add" data-write="${day}" aria-label="Write on ${h(label)}">${icon('plus', 18)}</button>
+    </article>`;
+  }).join('');
+  return sw + `<div class="tl-rows">${rows}</div>`;
+}
+
 async function viewToday() {
   document.body.dataset.page = 'today';
+  backTarget = null;
   const now = Date.now();
-  const [list, journals, total, perm] = await Promise.all([entriesFor(filter), db.journals(), db.countEntries(), geo.permission()]);
+  const [journals, total, perm] = await Promise.all([db.journals(), db.countEntries(), geo.permission()]);
   const byId = new Map(journals.map(j => [j.id, j]));
-  const todayCount = filter === 'today' ? list.length : (await entriesFor('today')).length;
-  let cards = '';
-  if (!list.length) cards = emptyHTML(filter, total);
-  else if (filter === 'today') cards = list.map(e => cardHTML(e, byId.get(e.journalId) || journals[0])).join('');
+  const jOf = (id) => byId.get(id) || journals[0];
+  const todays = await entriesFor('today');
+  let body = '';
+  if (filter === 'all') body = total ? await timelineHTML(jOf) : emptyHTML('all', 0);
   else {
-    let day = null;
-    const groups = [];
-    for (const e of list) { if (e.day !== day) { day = e.day; groups.push([e.at, []]); } groups[groups.length - 1][1].push(e); }
-    cards = groups.map(([at, es]) => `<div class="dayhead"><b>${h(dayLabel(at))}</b><span>${plural(es.length, 'entry', 'entries')}</span></div>`
-      + es.map(e => cardHTML(e, byId.get(e.journalId) || journals[0])).join('')).join('');
+    const list = filter === 'today' ? todays : await entriesFor(filter);
+    const cards = !list.length ? emptyHTML(filter, total) : filter === 'today' ? list.map(e => cardHTML(e, jOf(e.journalId))).join('') : groupedCards(list, jOf, { count: true });
+    body = `<section class="dateblock" aria-label="Today">
+        <div><div class="wd">${h(weekday(now))}</div><div class="dd">${new Date(now).getDate()}</div><div class="mm">${h(monthName(now))}</div></div>
+        ${weatherSide(hereCache(), perm)}
+      </section>
+      ${await backupNudgeHTML(total)}
+      <div class="cards">${cards}</div>
+      ${filter === 'today' ? await onThisDayHTML(jOf) : ''}`;
   }
   view().innerHTML = `
-    <header class="t-greet"><div><h1>${greeting()}</h1><p>${todayCount ? `${plural(todayCount, 'entry', 'entries')} today` : 'Nothing written yet today'}</p></div>
-      <nav class="hbtns" aria-label="Views"><a class="round outline" href="#/map" aria-label="Map">${icon('map', 20)}</a><a class="round outline" href="#/cal/${new Date(now).getFullYear()}" aria-label="Calendar">${icon('cal', 20)}</a></nav></header>
+    <header class="t-greet"><div><h1>${greeting()}</h1><p>${todays.length ? `${plural(todays.length, 'entry', 'entries')} today` : 'Nothing written yet today'}</p></div>
+      <nav class="hbtns" aria-label="Views">
+        <a class="round outline" href="#/search" aria-label="Search">${icon('search', 19)}</a>
+        <a class="round outline" href="#/cal/${new Date(now).getFullYear()}" aria-label="Calendar">${icon('cal', 19)}</a>
+        <a class="round outline" href="#/map" aria-label="Map">${icon('map', 19)}</a>
+        <a class="round outline" href="#/settings" aria-label="Settings">${icon('gear', 19)}</a></nav></header>
     <div class="filters" role="group" aria-label="Show">
       ${FILTERS.map(([k, label]) => `<button class="pill" data-filter="${k}" aria-pressed="${k === filter}">${label}</button>`).join('')}
       <button class="round outline" data-act="new" aria-label="New entry">${icon('plus', 20)}</button>
     </div>
-    <section class="dateblock" aria-label="Today">
-      <div><div class="wd">${h(weekday(now))}</div><div class="dd">${new Date(now).getDate()}</div><div class="mm">${h(monthName(now))}</div></div>
-      ${weatherSide(hereCache(), perm)}
-    </section>
-    <div class="cards">${cards}</div>`;
+    <div class="t-body">${body}</div>`;
   freshId = null;
   // press and hold + to start a voice memo straight away
   const plus = $('.filters [data-act="new"]');
@@ -386,9 +495,25 @@ async function viewToday() {
     if (held && ev.target.closest('.filters [data-act="new"]')) { held = false; return; }
     const f = ev.target.closest('[data-filter]');
     if (f) { filter = f.dataset.filter; sessionStorage.setItem('daytwo.filter', filter); await transition('fade', viewToday); return; }
+    const tl = ev.target.closest('[data-tl]');
+    if (tl) {
+      const later = tl.dataset.tl > tlMonth, idx = $$('.tl-switch .step').indexOf(tl);
+      tlMonth = tl.dataset.tl; sessionStorage.setItem('daytwo.tl', tlMonth);
+      const tb = $('.t-body');
+      tb.innerHTML = await timelineHTML(jOf);
+      if (!reducedMotion()) { const r = $('.tl-rows', tb) || $('.empty', tb); r?.classList.add(later ? 'from-r' : 'from-l'); }
+      $$('.tl-switch .step')[idx]?.focus({ preventScroll: true });
+      return;
+    }
+    const w = ev.target.closest('[data-write]');
+    if (w) return newEntry({ at: dayAt(w.dataset.write) });
+    const c = ev.target.closest('[data-cal]');
+    if (c) { cal.day = c.dataset.cal; return nav(`#/cal/${c.dataset.cal.slice(0, 7)}`); }
     const a = ev.target.closest('[data-act]');
     if (!a) return;
     if (a.dataset.act === 'new') newEntry();
+    if (a.dataset.act === 'backup') { settingsFocus = 'backup'; nav('#/settings'); }
+    if (a.dataset.act === 'snooze') { await db.setMeta('backupSnooze', Date.now() + 7 * DAY); a.closest('.nudge')?.remove(); }
     if (a.dataset.act === 'here') {
       a.classList.add('busy'); $('b', a).lastChild.textContent = 'Finding you…';
       const r = await refreshHere(true);
@@ -398,7 +523,7 @@ async function viewToday() {
   };
   // a header older than 20 minutes refreshes quietly when location is already allowed
   const c = hereCache();
-  if (perm === 'granted' && (!c || now - c.at > 20 * 60e3)) refreshHere().then((r) => {
+  if (filter !== 'all' && perm === 'granted' && (!c || now - c.at > 20 * 60e3)) refreshHere().then((r) => {
     const side = $('.dateblock .side');
     if (r?.loc && side && document.body.dataset.page === 'today') side.outerHTML = weatherSide(r, 'granted');
   });
@@ -504,7 +629,7 @@ async function viewMonth(y, m) {
     <div class="mbody" data-hswipe></div>
     <section class="dpanel" aria-live="polite"></section>`;
   const head = $('.cal-head'), body = $('.mbody'), panel = $('.dpanel');
-  let list = [], days = new Map();
+  let list = [], days = new Map(), pics = new Map();
   const thisYear = new Date().getFullYear();
   const mName = (yy, mm, o = { month: 'long' }) => fmt(new Date(yy, mm, 1).getTime(), o);
 
@@ -518,6 +643,8 @@ async function viewMonth(y, m) {
       const marks = others.map(c => `<b class="j-${c}"></b>`).join('') + (t.n > 1 ? `<span class="num">${t.n}</span>` : '');
       if (marks) extra = `<span class="mk">${marks}</span>`;
       label += ', ' + plural(t.n, 'entry', 'entries');
+      // a day with photos shows one of them, its number on a disc of the journal's colour
+      if (pics.has(key)) { cls += ' pic'; extra = `<img class="mthumb" data-thumb="${pics.get(key)}" alt="">` + extra; }
     }
     if (key === today) { cls += ' today'; label = 'Today, ' + label; }
     else if (key > today) cls += ' later';
@@ -534,6 +661,8 @@ async function viewMonth(y, m) {
   async function paint(dir = 0) {
     list = await db.entriesBetween(new Date(y, m, 1).getTime(), new Date(y, m + 1, 1).getTime() - 1);
     days = tally(list, e => e.day);
+    pics = new Map();
+    for (const e of list) { const p = !pics.has(e.day) && e.media?.find(x => x.kind === 'photo'); if (p) pics.set(e.day, p.id); }
     const key = ymKey(y, m), today = db.dayKey(Date.now());
     cal.month = key;
     backTarget = `#/cal/${y}`;
@@ -689,12 +818,8 @@ async function viewMap(focusId) {
     const month = (t) => fmt(t, { month: 'long', year: 'numeric' });
     const when = startOfDay(first) === startOfDay(last) ? fmt(last, { day: 'numeric', month: 'long', year: 'numeric' })
       : month(first) === month(last) ? month(last) : `${fmt(first, { month: 'short', year: 'numeric' })} – ${fmt(last, { month: 'short', year: 'numeric' })}`;
-    // cards under their days, newest first, as on Today's "All"
-    let day = null, list = '';
-    for (const e of g.es) {
-      if (e.day !== day) { day = e.day; list += `<div class="dayhead"><b>${h(dayLabel(e.at))}</b></div>`; }
-      list += cardHTML(e, jOf(e.journalId));
-    }
+    // cards under their days, newest first, as on Today's "This week"
+    const list = groupedCards(g.es, jOf);
     sheet(`<h2>${h(g.label || 'A place without a name')}</h2>
       <p class="sub num">${plural(g.n, 'entry', 'entries')} · ${h(when)}</p>
       <div class="cards">${list}</div>`,
@@ -722,6 +847,7 @@ async function locate(e, { fresh = false } = {}) {
   const r = await geo.here({ fresh });
   e.locating = false;
   if (r === 'denied') { e.locDenied = true; paintSide(e); return; }
+  if (e.fromPhoto) { paintSide(e); return; }   // a photo brought its own place meanwhile
   if (r.loc) {
     e.loc = r.loc;
     // weather only when the entry is about now (within three hours); past entries keep the place only
@@ -731,7 +857,7 @@ async function locate(e, { fresh = false } = {}) {
   }
   paintSide(e);
 }
-const stripTransient = (e) => { const { isNew, locating, locDenied, recordNow, ...rest } = e; return rest; };
+const stripTransient = (e) => { const { isNew, locating, locDenied, recordNow, fromPhoto, ...rest } = e; return rest; };
 // save without the editor's own flags, and carry the stored day and edit time back
 async function store(e, opts) { const s = await db.saveEntry(stripTransient(e), opts); e.updated = s.updated; e.day = s.day; return e; }
 let editing = null;   // the entry open in the editor
@@ -770,14 +896,21 @@ async function viewEntry(id) {
       <div class="ed-side">${sideHTML(e)}</div>
     </section>
     <textarea class="ed-title" rows="1" placeholder="Title" aria-label="Title" autocomplete="off" enterkeyhint="next">${h(e.title)}</textarea>
+    <section class="photos" aria-label="Photos"></section>
     <section class="memos" aria-label="Voice memos">${e.media.filter(m => m.kind === 'audio').map(memoHTML).join('')}</section>
-    <textarea class="ed-text" placeholder="What happened today?" aria-label="Entry">${h(e.text)}</textarea>
+    <textarea class="ed-text" placeholder="${startOfDay(e.at) === startOfDay() ? 'What happened today?' : 'What happened?'}" aria-label="Entry">${h(e.text)}</textarea>
+    <div class="ed-tags"></div>
     <p class="ed-foot"></p>
     <div class="ed-tools"><div class="in">
       <button class="tool" data-act="record"><span class="sun">${icon('mic', 18)}</span><span>Record</span></button>
+      <label class="tool"><span class="ring">${icon('photo', 18)}</span><span>Photo</span><input class="ed-photo-in vh" type="file" accept="image/*" multiple></label>
+      <button class="tool" data-act="tags"><span class="ring">${icon('tag', 18)}</span><span>Tags</span></button>
     </div></div>`;
   const title = $('.ed-title'), text = $('.ed-text'), done = $('[data-act="done"]'), foot = $('.ed-foot');
   const grow = (el = text) => { el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px'; };
+  const paintPhotos = () => { const ps = e.media.filter(m => m.kind === 'photo'), sec = $('.photos'); sec.dataset.n = Math.min(ps.length, 3); sec.innerHTML = photosHTML(ps); };
+  const paintTags = () => { $('.ed-tags').innerHTML = (e.tags || []).map(t => `<button class="tagchip" data-act="tags">#${h(t)}</button>`).join(''); };
+  paintPhotos(); paintTags();
   const footText = () => { foot.textContent = e.isNew ? 'Saved on this phone as you write.' : `Saved on this phone · edited ${fmt(e.updated, { day: 'numeric', month: 'short' })}, ${timeOf(e.updated)}`; };
   grow(); grow(title); footText();
 
@@ -829,6 +962,15 @@ async function viewEntry(id) {
     });
     if (act === 'place') placeSheet(e);
     if (act === 'record') record();
+    if (act === 'tags') { document.activeElement?.blur?.(); tagSheet(e, async () => { paintTags(); if (!e.isNew || !db.isEmpty({ ...e, title: title.value, text: text.value })) await save(); }); }
+    if (act === 'photo') {
+      const ps = e.media.filter(m => m.kind === 'photo');
+      viewer(ps, ps.findIndex(p => p.id === a.dataset.p), async (p) => {
+        e.media = e.media.filter(x => x.id !== p.id);
+        await photos.remove(p.id);
+        await save(); paintPhotos();
+      });
+    }
     const memoEl = a.closest('.memo'), m = memoEl && e.media.find(x => x.id === memoEl.dataset.m);
     if (!m) return;
     if (act === 'play') { if (!voice.player.has(m.id)) await prepare(m); voice.player.toggle(m.id, tick(m)); }
@@ -874,6 +1016,42 @@ async function viewEntry(id) {
     w.addEventListener('pointermove', move); w.addEventListener('pointerup', up); w.addEventListener('pointercancel', up);
   };
   const unsub = transcribe.subscribe(() => e.media.forEach(m => m.kind === 'audio' && paintMemo(m)));
+
+  // ---- photos: resized on the phone; the first photo of an entry with nothing else in it brings its own
+  // date and place when it was taken earlier (a photo from last week makes an entry about last week)
+  const picker = $('.ed-photo-in');
+  picker.addEventListener('change', async () => {
+    const files = [...picker.files]; picker.value = '';
+    if (!files.length) return;
+    const sec = $('.photos');
+    sec.dataset.n = Math.min(3, e.media.filter(m => m.kind === 'photo').length + files.length);
+    sec.insertAdjacentHTML('beforeend', files.map(() => '<div class="ph busy" aria-hidden="true"></div>').join(''));
+    let failed = 0;
+    for (const f of files) {
+      let r;
+      try { r = await photos.process(f); } catch (err) { console.warn(err); failed++; continue; }
+      const first = !e.media.length && !title.value.trim() && !text.value.trim();
+      await photos.store(e.id, r);
+      e.media.push(r.photo);
+      if (first && r.photo.taken && Math.abs(Date.now() - r.photo.taken) > 3 * 3600e3) {
+        e.at = r.photo.taken; e.weather = null; e.loc = null; e.fromPhoto = true;
+        dt.value = localInput(e.at); $('.ed-date-text').innerHTML = dateHTML(e);
+        if (r.photo.gps) placeFrom(r.photo.gps); else paintSide(e);
+      } else if (!e.loc && !e.locating && r.photo.gps) placeFrom(r.photo.gps);
+      await save();
+    }
+    paintPhotos();
+    if (failed) toast(failed > 1 ? `${failed} photos couldn't be added` : 'A photo couldn\'t be added');
+  });
+  async function placeFrom(gps) {
+    e.fromPhoto = true;
+    e.loc = { lat: gps.lat, lon: gps.lon, place: '', area: '', country: '' };
+    paintSide(e);
+    const n = await geo.placeName(gps.lat, gps.lon);
+    if (n && e.loc?.lat === gps.lat) Object.assign(e.loc, n);
+    paintSide(e);
+    if (!e.isNew) await store(e);
+  }
 
   function record() {
     document.activeElement?.blur?.();
@@ -1120,10 +1298,9 @@ async function pickJournal(e, onPick) {
 async function newJournalSheet(onPick) {
   const used = new Set((await db.journals()).map(j => j.color));
   let color = db.JOURNAL_COLORS.find(c => !used.has(c)) || 'teal';
-  const names = { teal: 'Teal', terracotta: 'Terracotta', lavender: 'Lavender', ochre: 'Ochre', oxblood: 'Oxblood', sage: 'Sage', pink: 'Dusty pink', jade: 'Jade', slate: 'Slate', ink: 'Ink' };
   const s = sheet(`<h2>New journal</h2><form class="form">
     <input class="input" name="name" placeholder="Name, like Work or Garden" aria-label="Journal name" maxlength="40" autocomplete="off" required>
-    <div class="swatches" role="radiogroup" aria-label="Colour">${db.JOURNAL_COLORS.map(c => `<button type="button" class="swatch j-${c}" role="radio" aria-checked="${c === color}" aria-label="${names[c]}" data-c="${c}"></button>`).join('')}</div>
+    <div class="swatches" role="radiogroup" aria-label="Colour">${db.JOURNAL_COLORS.map(c => `<button type="button" class="swatch j-${c}" role="radio" aria-checked="${c === color}" aria-label="${COLOR_NAMES[c]}" data-c="${c}"></button>`).join('')}</div>
     <button class="btn" type="submit">Create journal</button></form>`);
   const form = $('form', s.el);
   form.addEventListener('click', (ev) => {
@@ -1155,10 +1332,394 @@ async function placeSheet(e) {
     const b = ev.target.closest('[data-p]'); if (!b) return;
     closeSheet();
     if (b.dataset.p === 'remove') { e.loc = null; e.weather = null; paintSide(e); if (!e.isNew) store(e); }
-    if (b.dataset.p === 'here') locate(e, { fresh: true });
+    if (b.dataset.p === 'here') { e.fromPhoto = false; locate(e, { fresh: true }); }
     if (b.dataset.p === 'map') nav(`#/map/${e.id}`);
   });
   $('.switch', s.el).addEventListener('change', (ev) => { settings.autoLocation = ev.target.checked; saveSettings(); });
+}
+
+// ------------------------------------------------------------------ PHOTOS
+// In the editor: one photo shows large at its own shape, two side by side, three or more as a grid of
+// squares. A tap opens the viewer: the photo on ink, swipe between photos, drag down to close.
+function photosHTML(ps) {
+  const big = ps.length <= 2;
+  return ps.map((p, i) => `<button class="ph" data-act="photo" data-p="${p.id}" aria-label="Photo ${i + 1} of ${ps.length}"${ps.length === 1 ? ` style="--ar:${Math.max(.75, Math.min(1.6, p.w / p.h)).toFixed(3)}"` : ''}>
+    <img ${big ? 'data-full' : 'data-thumb'}="${p.id}" alt=""></button>`).join('');
+}
+function viewer(list, start, onDelete) {
+  if (!list.length) return;
+  let i = Math.max(0, start);
+  const prevFocus = document.activeElement;
+  const el = document.createElement('div');
+  el.id = 'viewer'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Photo');
+  el.innerHTML = `<div class="vw-bar">
+      <button class="round" data-v="close" aria-label="Close">${icon('close')}</button>
+      <span class="vw-count num" aria-live="polite"></span>
+      <button class="round" data-v="del" aria-label="Delete photo">${icon('trash')}</button></div>
+    <div class="vw-track">${list.map(p => `<figure class="vw-slide"><img data-full="${p.id}" alt=""></figure>`).join('')}</div>
+    <p class="vw-cap num"></p>`;
+  document.body.appendChild(el);
+  $('#view').inert = true;
+  const track = $('.vw-track', el), count = $('.vw-count', el), cap = $('.vw-cap', el), del = $('[data-v="del"]', el);
+  const load = () => [i - 1, i, i + 1].forEach(k => { const img = track.children[k]?.querySelector('img'); if (img && !img.hasAttribute('src')) photos.hydrate(track.children[k]); });
+  const place = (dx = 0, ms = 0) => { track.style.transition = ms ? `transform ${ms}ms var(--ease)` : 'none'; track.style.transform = `translate3d(calc(${-i * 100}% + ${dx}px), 0, 0)`; };
+  const paint = () => {
+    const p = list[i];
+    count.textContent = list.length > 1 ? `${i + 1} of ${list.length}` : '';
+    cap.textContent = p.taken ? 'Taken ' + fmt(p.taken, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+    del.classList.remove('sure'); del.setAttribute('aria-label', 'Delete photo');
+    load();
+  };
+  const go = (k) => { i = Math.max(0, Math.min(list.length - 1, k)); place(0, reducedMotion() ? 0 : 320); paint(); };
+  const close = () => {
+    el.classList.remove('open');
+    setTimeout(() => el.remove(), reducedMotion() ? 0 : 260);
+    $('#view').inert = !!openSheet;
+    removeEventListener('keydown', onKey);
+    prevFocus?.focus?.({ preventScroll: true });
+  };
+  const onKey = (ev) => { if (ev.key === 'Escape') close(); if (ev.key === 'ArrowRight') go(i + 1); if (ev.key === 'ArrowLeft') go(i - 1); };
+  addEventListener('keydown', onKey);
+  el.addEventListener('click', async (ev) => {
+    const b = ev.target.closest('[data-v]'); if (!b) return;
+    if (b.dataset.v === 'close') return close();
+    if (b.dataset.v === 'del') {
+      if (!b.classList.contains('sure')) { b.classList.add('sure'); b.setAttribute('aria-label', 'Tap again to delete this photo'); toast('Tap again to delete this photo'); return; }
+      const p = list[i];
+      await onDelete(p);
+      list = list.filter(x => x !== p);
+      if (!list.length) return close();
+      track.children[i].remove();
+      go(Math.min(i, list.length - 1));
+    }
+  });
+  // drag sideways between photos, down to close
+  let t0 = null;
+  track.addEventListener('touchstart', (ev) => { if (ev.touches.length > 1) { t0 = null; return; } const t = ev.touches[0]; t0 = { x: t.clientX, y: t.clientY, at: performance.now(), axis: null }; }, { passive: true });
+  track.addEventListener('touchmove', (ev) => {
+    if (!t0) return;
+    const t = ev.touches[0], dx = t.clientX - t0.x, dy = t.clientY - t0.y;
+    if (!t0.axis) { if (Math.max(Math.abs(dx), Math.abs(dy)) < 8) return; t0.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : dy > 0 ? 'y' : 'none'; }
+    ev.preventDefault();
+    if (t0.axis === 'x') place(dx * ((i === 0 && dx > 0) || (i === list.length - 1 && dx < 0) ? .3 : 1));
+    if (t0.axis === 'y') { el.style.setProperty('--drag', Math.max(0, dy) + 'px'); el.classList.add('dragging'); }
+  }, { passive: false });
+  track.addEventListener('touchend', (ev) => {
+    if (!t0) return;
+    const t = ev.changedTouches[0], dx = t.clientX - t0.x, dy = t.clientY - t0.y, v = (t0.axis === 'x' ? dx : dy) / Math.max(1, performance.now() - t0.at);
+    const axis = t0.axis; t0 = null;
+    if (axis === 'x') { if (dx < -innerWidth * .25 || v < -.4) go(i + 1); else if (dx > innerWidth * .25 || v > .4) go(i - 1); else go(i); }
+    if (axis === 'y') { el.classList.remove('dragging'); if (dy > 120 || v > .6) close(); else el.style.removeProperty('--drag'); }
+  });
+  track.addEventListener('click', (ev) => { if (ev.target === track || ev.target.classList.contains('vw-slide')) close(); });
+  place(); paint();
+  requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('open')));
+  $('[data-v="close"]', el).focus({ preventScroll: true });
+}
+
+// ------------------------------------------------------------------ TAGS
+const fold = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const normTag = (s) => s.trim().replace(/^#+/, '').replace(/[\s,]+/g, ' ').trim().slice(0, 30);
+// every tag in the journal with how often it's used, most used first ('Walk' and 'walk' are one tag)
+async function allTags(list) {
+  const m = new Map();
+  for (const e of list || await db.allEntries()) for (const t of e.tags || []) { const k = fold(t); const c = m.get(k); if (c) c.n++; else m.set(k, { name: t, n: 1 }); }
+  return [...m.values()].sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
+}
+async function tagSheet(e, onDone) {
+  const known = await allTags();
+  e.tags ||= [];
+  const s = sheet(`<h2>Tags</h2>
+    <form class="tag-form"><input class="input" placeholder="Add a tag" aria-label="New tag" maxlength="30" autocomplete="off" autocapitalize="off" enterkeyhint="done"><button class="pill solid" type="submit">Add</button></form>
+    <div class="tagpills" role="group" aria-label="Tags"></div>
+    <p class="note">Tags help you find entries again: search for #tag, or tap a tag on the search page.</p>`, { onClose: onDone });
+  const box = $('.tagpills', s.el), input = $('input', s.el);
+  const paint = () => {
+    const names = [...e.tags, ...known.map(k => k.name).filter(n => !e.tags.some(t => fold(t) === fold(n)))];
+    box.innerHTML = names.length ? names.map(n => `<button class="pill sm tagpill" data-t="${h(n)}" aria-pressed="${e.tags.some(t => fold(t) === fold(n))}">#${h(n)}</button>`).join('') : '';
+  };
+  paint();
+  box.addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-t]'); if (!b) return;
+    const t = b.dataset.t, on = e.tags.some(x => fold(x) === fold(t));
+    e.tags = on ? e.tags.filter(x => fold(x) !== fold(t)) : [...e.tags, t];
+    b.setAttribute('aria-pressed', !on);
+  });
+  $('form', s.el).addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const t = normTag(input.value); input.value = '';
+    if (!t) return;
+    const same = known.find(k => fold(k.name) === fold(t))?.name || t;
+    if (!e.tags.some(x => fold(x) === fold(same))) e.tags.push(same);
+    paint();
+  });
+}
+
+// ------------------------------------------------------------------ SEARCH
+// Everything written: titles, text, voice memo transcripts, places, journals and tags; accents and case
+// don't matter. Words narrow the results down (all must match); #word asks for a tag.
+let searchQ = sessionStorage.getItem('daytwo.q') || '';
+const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function snippetFor(e, words) {
+  if (!words.length) return null;
+  const src = [e.text, ...e.media.map(m => m.transcript || '')].join(' ').replace(/\s+/g, ' ').trim();
+  const re = new RegExp(words.map(reEsc).join('|'), 'gi');
+  const m = re.exec(src); if (!m) return null;
+  let a = Math.max(0, m.index - 48);
+  if (a > 0) { const sp = src.indexOf(' ', a); a = sp > -1 && sp < m.index ? sp + 1 : a; }
+  const part = src.slice(a, a + 220);
+  let out = '', last = 0;
+  re.lastIndex = 0;
+  for (const x of part.matchAll(re)) { out += h(part.slice(last, x.index)) + `<mark>${h(x[0])}</mark>`; last = x.index + x[0].length; }
+  return (a > 0 ? '…' : '') + out + h(part.slice(last));
+}
+async function viewSearch() {
+  document.body.dataset.page = 'search';
+  backTarget = '#/';
+  const [all, journals] = await Promise.all([db.allEntries(), db.journals()]);
+  const byId = new Map(journals.map(j => [j.id, j]));
+  const jOf = (id) => byId.get(id) || journals[0];
+  const docs = all.map(e => ({ e, hay: fold([e.title, e.text, ...e.media.map(m => m.transcript || ''), geo.placeLine(e.loc), e.loc?.country, ...(e.tags || []), jOf(e.journalId).name].join('\n')) }));
+  const tags = await allTags(all);
+  view().innerHTML = `
+    <div class="pbar sbar"><button class="round" data-act="back" aria-label="Back">${icon('back')}</button>
+      <label class="sfield">${icon('search', 18)}<input type="search" enterkeyhint="search" placeholder="Search your journal" aria-label="Search your journal" autocomplete="off" autocapitalize="off" spellcheck="false" value="${h(searchQ)}"></label></div>
+    <div class="sres" aria-live="polite"></div>`;
+  const input = $('.sfield input'), res = $('.sres');
+  function run() {
+    searchQ = input.value; sessionStorage.setItem('daytwo.q', searchQ);
+    const toks = fold(searchQ).split(/\s+/).filter(Boolean);
+    const want = toks.filter(t => t.startsWith('#')).map(t => t.slice(1)).filter(Boolean), words = toks.filter(t => !t.startsWith('#'));
+    if (!toks.length) {
+      res.innerHTML = !all.length ? `<div class="empty">${WAVE}<h2>Nothing to search yet</h2><p>Once you've written a few entries, find them again here.</p></div>`
+        : `<p class="s-hint">Search titles, writing, voice memo transcripts, places and journals.</p>
+          ${tags.length ? `<section class="tagcloud"><h2>Tags</h2><div class="tagpills">${tags.map(t => `<button class="pill sm" data-tag="${h(t.name)}">#${h(t.name)}<span class="num">${t.n}</span></button>`).join('')}</div></section>` : ''}`;
+      return;
+    }
+    const hits = docs.filter(d => words.every(w => d.hay.includes(w)) && want.every(t => (d.e.tags || []).some(x => fold(x) === t))).map(d => d.e);
+    const origWords = searchQ.split(/\s+/).filter(w => w && !w.startsWith('#'));
+    res.innerHTML = hits.length
+      ? `<p class="s-count num">${plural(hits.length, 'entry', 'entries')}${hits.length > 200 ? ', the newest 200 shown' : ''}</p>
+        <div class="cards">${groupedCards(hits.slice(0, 200), jOf, { card: (e) => ({ snippet: snippetFor(e, origWords) }) })}</div>`
+      : `<div class="empty"><h2>No entries found</h2><p>Nothing matches “${h(searchQ.trim())}”.</p></div>`;
+  }
+  let t = 0;
+  input.addEventListener('input', () => { clearTimeout(t); t = setTimeout(run, 120); });
+  input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') input.blur(); });
+  view().onclick = (ev) => {
+    const b = ev.target.closest('[data-act="back"],[data-tag]'); if (!b) return;
+    if (b.dataset.act === 'back') return goBack();
+    input.value = `#${b.dataset.tag} `; run();
+  };
+  run();
+  if (!searchQ) requestAnimationFrame(() => input.focus({ preventScroll: true }));
+}
+
+// ------------------------------------------------------------------ SETTINGS
+let settingsFocus = null;   // a section to scroll to on arrival ('backup' from the reminder)
+const COLOR_NAMES = { teal: 'Teal', terracotta: 'Terracotta', lavender: 'Lavender', ochre: 'Ochre', oxblood: 'Oxblood', sage: 'Sage', pink: 'Dusty pink', jade: 'Jade', slate: 'Slate', ink: 'Ink' };
+const mb = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${Math.round(n / 1e6)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`;
+function toast(msg) {
+  $('.toast')?.remove();
+  const el = Object.assign(document.createElement('div'), { className: 'toast', textContent: msg });
+  el.setAttribute('role', 'status');
+  document.body.appendChild(el);
+  requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('in')));
+  setTimeout(() => { el.classList.remove('in'); setTimeout(() => el.remove(), 300); }, 2600);
+}
+
+async function viewSettings() {
+  document.body.dataset.page = 'settings';
+  backTarget = '#/';
+  const [journals, all, lk, faceOK, whisper, last, est] = await Promise.all([db.journals(), db.allEntries(), lock.config(), lock.canFaceID(),
+    db.getMeta('whisper', null), db.getMeta('lastBackup', 0), navigator.storage?.estimate?.().catch(() => null)]);
+  const counts = new Map(); for (const e of all) counts.set(e.journalId, (counts.get(e.journalId) || 0) + 1);
+  const memos = all.reduce((n, e) => n + e.media.filter(m => m.kind === 'audio').length, 0), pics = all.reduce((n, e) => n + e.media.filter(m => m.kind === 'photo').length, 0);
+  const after = lock.AFTER.find(([ms]) => ms === (lk?.after ?? 5 * 60e3))?.[1] || '';
+  const sw = (name, on, label) => `<label class="toggle-row"><span>${label}</span><input class="switch" type="checkbox" data-sw="${name}"${on ? ' checked' : ''}></label>`;
+  view().innerHTML = `
+    <div class="pbar"><button class="round" data-act="back" aria-label="Back to Today">${icon('back')}</button></div>
+    <section class="cal-head set-head"><div class="wd">Day Two</div><h1 class="big month">Settings</h1></section>
+
+    <section class="sgroup" aria-labelledby="sg-j"><h2 id="sg-j">Journals</h2>
+      <ul class="opts">${journals.map(j => `<li><button class="opt j-${j.color}" data-journal="${j.id}"><span class="dot"></span>${h(j.name)}<span class="meta num">${counts.get(j.id) || 0}</span></button></li>`).join('')}
+        <li><button class="opt" data-s="new-journal">${icon('plus')}New journal</button></li></ul>
+      <p class="note">Each journal's colour fills its entries' cards and days.</p></section>
+
+    <section class="sgroup" aria-labelledby="sg-l"><h2 id="sg-l">Lock</h2>
+      <div class="opts">${sw('lock', !!lk, 'Lock with a passcode')}
+      ${lk ? `${faceOK ? sw('face', !!lk.cred, 'Unlock with Face ID') : ''}
+        <button class="opt" data-s="after">Lock when away<span class="meta">${h(after)}</span></button>
+        <button class="opt" data-s="passcode">Change passcode</button>
+        <button class="opt" data-s="lock-now">${icon('lock')}Lock now</button>` : ''}</div>
+      <p class="note">${lk ? 'Day Two locks when you open it, and again after it has been in the background for the time above.' : 'Keeps people who pick up your phone out of your journal.'} The lock is a gate, not encryption: if you forget the passcode and Face ID is off, the journal stays locked, so keep a backup.</p></section>
+
+    <section class="sgroup" aria-labelledby="sg-p"><h2 id="sg-p">Place and weather</h2>
+      <div class="opts">${sw('loc', settings.autoLocation, 'Add place to new entries')}</div>
+      <p class="note">Only your coordinates are sent, to OpenStreetMap for the place name and Open-Meteo for the weather. Your writing stays on this phone.</p></section>
+
+    <section class="sgroup" aria-labelledby="sg-t"><h2 id="sg-t">Transcription</h2>
+      <div class="opts">${sw('whisper', !!whisper?.on, 'Transcribe voice memos')}
+        ${whisper?.on || whisper?.since ? `<button class="opt" data-s="drop-model">${icon('trash')}Remove speech model<span class="meta">${transcribe.MODEL_MB} MB</span></button>` : ''}</div>
+      <p class="note">Whisper (English) runs on this phone. It's a one-time download of about ${transcribe.MODEL_MB} MB; your recordings never leave the phone.</p></section>
+
+    <section class="sgroup" id="backup" aria-labelledby="sg-b"><h2 id="sg-b">Backup</h2>
+      <div class="opts">
+        <button class="opt" data-s="export">${icon('share')}Export a backup<span class="meta">${last ? h(fmt(last, { day: 'numeric', month: 'short', ...(isThisYear(last) ? {} : { year: 'numeric' }) })) : 'Never'}</span></button>
+        <label class="opt">${icon('import')}Restore from a backup<input class="vh" type="file" accept=".zip,application/zip" data-s="import"></label></div>
+      <p class="note">A backup is one .zip with everything: entries, voice memos, photos, and a Markdown file for each entry that any notes app can read. Save it to Files or iCloud Drive. Restoring adds what's missing and keeps whichever copy of an entry is newer.</p></section>
+
+    <section class="sgroup about" aria-labelledby="sg-a"><h2 id="sg-a">On this phone</h2>
+      <p class="num">${plural(all.length, 'entry', 'entries')} · ${plural(memos, 'voice memo')} · ${plural(pics, 'photo')}${est?.usage ? ` · ${mb(est.usage)} used` : ''}</p>
+      <p class="note">Everything stays on this phone unless you export it.</p></section>`;
+
+  const repaint = () => transition('none', async () => { const y = scrollY; await viewSettings(); scrollTo(0, y); });
+  view().onclick = async (ev) => {
+    const b = ev.target.closest('[data-act],[data-s],[data-journal]'); if (!b || b.matches('input')) return;
+    if (b.dataset.act === 'back') return goBack();
+    if (b.dataset.journal) return journalSheet(journals.find(j => j.id === b.dataset.journal), journals, counts, repaint);
+    const s = b.dataset.s;
+    if (s === 'new-journal') newJournalSheet(() => repaint());
+    if (s === 'after') afterSheet(repaint);
+    if (s === 'passcode') passcodeSheet(repaint);
+    if (s === 'lock-now') lock.lockNow();
+    if (s === 'export') exportSheet(repaint);
+    if (s === 'drop-model') {
+      if (!b.classList.contains('sure')) { b.classList.add('sure'); b.firstChild.nextSibling.textContent = 'Tap again to remove it'; return; }
+      try { await caches.delete('transformers-cache'); } catch {}
+      await db.setMeta('whisper', { on: false }); whisperOn = false;
+      toast('Speech model removed'); repaint();
+    }
+  };
+  view().onchange = async (ev) => {
+    const t = ev.target;
+    if (t.dataset.s === 'import') { const f = t.files[0]; t.value = ''; if (f) importSheet(f, repaint); return; }
+    const k = t.dataset.sw; if (!k) return;
+    if (k === 'loc') { settings.autoLocation = t.checked; saveSettings(); }
+    if (k === 'lock') {
+      if (t.checked) { t.checked = false; passcodeSheet(repaint, true); }
+      else { await lock.turnOff(); toast('Lock turned off'); repaint(); }
+    }
+    if (k === 'face') {
+      if (t.checked) {
+        try { await lock.addFaceID(); toast('Face ID is on'); } catch (err) { console.warn(err); t.checked = false; toast('Face ID wasn\'t set up'); }
+      } else { await lock.removeFaceID(); }
+    }
+    if (k === 'whisper') {
+      if (t.checked) { await transcribe.turnOn(); whisperOn = true; toast('New voice memos will be transcribed'); }
+      else { await db.setMeta('whisper', { ...(await db.getMeta('whisper', {})), on: false }); whisperOn = false; }
+      repaint();
+    }
+  };
+  if (settingsFocus) { const f = settingsFocus; settingsFocus = null; landing = () => $('#' + f)?.scrollIntoView({ block: 'start' }); }
+}
+
+function journalSheet(j, journals, counts, done) {
+  let color = j.color;
+  const n = counts.get(j.id) || 0, other = journals.find(x => x.id !== j.id);
+  const s = sheet(`<h2>${h(j.name)}</h2><form class="form">
+    <input class="input" name="name" value="${h(j.name)}" aria-label="Journal name" maxlength="40" autocomplete="off" required>
+    <div class="swatches" role="radiogroup" aria-label="Colour">${db.JOURNAL_COLORS.map(c => `<button type="button" class="swatch j-${c}" role="radio" aria-checked="${c === color}" aria-label="${COLOR_NAMES[c]}" data-c="${c}"></button>`).join('')}</div>
+    <button class="btn" type="submit">Save</button>
+    ${other ? `<button class="btn quiet danger-text" type="button" data-x="del">${icon('trash', 20)}Delete journal</button>` : ''}</form>
+    ${other && n ? `<p class="note">Deleting it moves its ${plural(n, 'entry', 'entries')} to ${h(other.name)}.</p>` : ''}`);
+  const form = $('form', s.el);
+  form.addEventListener('click', async (ev) => {
+    const c = ev.target.closest('[data-c]');
+    if (c) { color = c.dataset.c; $$('.swatch', form).forEach(x => x.setAttribute('aria-checked', x === c)); return; }
+    const d = ev.target.closest('[data-x="del"]'); if (!d) return;
+    if (!d.classList.contains('sure')) { d.classList.add('sure'); d.lastChild.textContent = 'Tap again to delete'; return; }
+    await db.deleteJournal(j.id, other.id);
+    if (settings.lastJournal === j.id) { settings.lastJournal = other.id; saveSettings(); }
+    closeSheet(); toast(`${j.name} deleted`); done();
+  });
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const name = form.name.value.trim(); if (!name) return;
+    await db.saveJournal({ ...j, name, color });
+    closeSheet(); done();
+  });
+}
+function afterSheet(done) {
+  lock.config().then((c) => {
+    const s = sheet(`<h2>Lock when away</h2><p class="sub">How long Day Two can be in the background before it asks for the passcode again.</p>
+      <ul class="opts">${lock.AFTER.map(([ms, label]) => `<li><button class="opt" data-ms="${ms}">${label}${ms === (c?.after ?? 5 * 60e3) ? `<span class="tick">${icon('check')}</span>` : ''}</button></li>`).join('')}</ul>`);
+    s.el.addEventListener('click', async (ev) => { const b = ev.target.closest('[data-ms]'); if (!b) return; await lock.setAfter(+b.dataset.ms); closeSheet(); done(); });
+  });
+}
+// choose a passcode: six digits, then the same six again; then offer Face ID
+function passcodeSheet(done, first = false) {
+  let code = '';
+  const s = sheet(`<h2>${first ? 'Choose a passcode' : 'New passcode'}</h2><p class="sub pc-sub">Six digits you'll remember.</p>
+    <input class="input pc" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" aria-label="Passcode">
+    <p class="note pc-msg" role="status"></p>`);
+  const input = $('.pc', s.el), sub = $('.pc-sub', s.el), msg = $('.pc-msg', s.el);
+  input.addEventListener('input', async () => {
+    input.value = input.value.replace(/\D/g, '').slice(0, 6);
+    if (input.value.length < 6) return;
+    if (!code) { code = input.value; input.value = ''; sub.textContent = 'Enter it again to confirm.'; msg.textContent = ''; return; }
+    if (input.value !== code) { code = ''; input.value = ''; sub.textContent = 'Six digits you\'ll remember.'; msg.textContent = 'Those didn\'t match. Choose a passcode again.'; return; }
+    input.blur();
+    await lock.setPasscode(code);
+    const c = await lock.config();
+    if (first && !c.cred && await lock.canFaceID()) {
+      s.el.innerHTML = `<div class="grab" aria-hidden="true"></div><h2>Use Face ID too?</h2><p class="sub">Open Day Two with a glance; the passcode stays as the fallback.</p>
+        <div class="actions"><button class="btn" data-x="face">${icon('face', 20)}Use Face ID</button><button class="btn quiet" data-x="no">Not now</button></div>`;
+      s.el.addEventListener('click', async (ev) => {
+        const b = ev.target.closest('[data-x]'); if (!b) return;
+        if (b.dataset.x === 'face') { try { await lock.addFaceID(); } catch (err) { console.warn(err); toast('Face ID wasn\'t set up'); } }
+        closeSheet(); toast('Lock is on'); done();
+      });
+      return;
+    }
+    closeSheet(); toast(first ? 'Lock is on' : 'Passcode changed'); done();
+  });
+  setTimeout(() => input.focus(), 60);
+}
+function exportSheet(done) {
+  const s = sheet(`<h2>Making your backup…</h2><p class="sub">Gathering entries, voice memos and photos.</p><div class="bar" aria-hidden="true"><i style="width:3%"></i></div>`);
+  const bar = $('.bar i', s.el);
+  backup.exportAll((p) => { bar.style.width = Math.max(3, Math.round(p * 100)) + '%'; }).then((r) => {
+    if (openSheet?.el !== s.el) return;
+    const file = new File([r.blob], r.name, { type: 'application/zip' });
+    s.el.innerHTML = `<div class="grab" aria-hidden="true"></div><h2>Backup ready</h2>
+      <p class="sub num">${[plural(r.entries, 'entry', 'entries'), r.photos && plural(r.photos, 'photo'), r.memos && plural(r.memos, 'voice memo')].filter(Boolean).join(', ')} · ${mb(r.blob.size)}</p>
+      <div class="actions"><button class="btn" data-x="save">${icon('share', 20)}Save backup</button></div>
+      <p class="note">Choose “Save to Files”, then iCloud Drive or another place off this phone.</p>`;
+    // the share sheet has to open inside the tap itself, so the file is made first and saved on a second tap
+    $('[data-x="save"]', s.el).addEventListener('click', async () => {
+      try {
+        if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: r.name });
+        else { const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(r.blob), download: r.name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60e3); }
+        closeSheet(); toast('Backup saved'); done();
+      } catch (err) { if (err?.name !== 'AbortError') { console.warn(err); toast('The backup wasn\'t saved'); } }
+    });
+  }).catch((err) => {
+    console.error(err);
+    if (openSheet?.el === s.el) s.el.innerHTML = `<div class="grab" aria-hidden="true"></div><h2>The backup didn't work</h2><p class="sub">${h(err.message)}</p>`;
+  });
+}
+async function importSheet(file, done) {
+  const s = sheet(`<h2>Reading the backup…</h2><p class="sub">${h(file.name)}</p>`);
+  let r;
+  try { r = await backup.readBackup(file); }
+  catch (err) { if (openSheet?.el === s.el) s.el.innerHTML = `<div class="grab" aria-hidden="true"></div><h2>This backup can't be restored</h2><p class="sub">${h(err.message)}</p>`; return; }
+  if (openSheet?.el !== s.el) return;
+  const made = r.exported ? fmt(Date.parse(r.exported), { day: 'numeric', month: 'long', year: 'numeric' }) : '';
+  const change = r.fresh + r.newer;
+  s.el.innerHTML = `<div class="grab" aria-hidden="true"></div><h2>Restore this backup?</h2>
+    <p class="sub num">${made ? `Made ${h(made)}. ` : ''}${plural(r.total, 'entry', 'entries')}: ${r.fresh} not on this phone${r.newer ? `, ${r.newer} newer than the copy here` : ''}.</p>
+    <div class="actions">${change ? `<button class="btn" data-x="go">${icon('import', 20)}Restore ${plural(change, 'entry', 'entries')}</button>` : ''}<button class="btn quiet" data-x="no">${change ? 'Cancel' : 'Close'}</button></div>
+    <p class="note">${change ? 'Entries on this phone that are newer than the backup stay as they are.' : 'Everything in this backup is already on this phone.'}</p>`;
+  s.el.addEventListener('click', async (ev) => {
+    const b = ev.target.closest('[data-x]'); if (!b) return;
+    if (b.dataset.x === 'no') return closeSheet();
+    b.disabled = true; b.lastChild.textContent = 'Restoring…';
+    try {
+      const n = await backup.restore(r);
+      closeSheet(); toast(`Restored ${plural(n.added + n.updated, 'entry', 'entries')}`); done();
+    } catch (err) { console.error(err); closeSheet(); toast('The restore stopped: ' + err.message); }
+  });
 }
 
 // ------------------------------------------------------------------ boot
@@ -1171,6 +1732,11 @@ async function boot() {
   } catch (e) {
     const m = $('#splash-msg'); m.hidden = false; m.textContent = 'Day Two could not open its storage: ' + e.message; return;
   }
+  await lock.watch();   // the lock screen goes up before anything is drawn behind it
+  // thumbnails fill themselves in wherever a list puts them
+  let hyd = 0;
+  new MutationObserver(() => { hyd ||= requestAnimationFrame(() => { hyd = 0; photos.hydrate($('#view')); photos.hydrate($('#sheet-root')); photos.sweep(); }); })
+    .observe(document.body, { childList: true, subtree: true });
   whisperOn = await transcribe.isOn();
   transcribe.setResultHandler(async (entryId, mediaId, patch) => {
     const target = editing?.id === entryId ? editing : await db.entry(entryId);

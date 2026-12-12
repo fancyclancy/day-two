@@ -4,7 +4,9 @@
 //              loc {lat, lon, place, area, country} | null, weather {temp, code, day} | null, created, updated}
 //              media[] holds the light part of each attachment, so lists never touch the heavy bytes:
 //                audio: {id, kind: 'audio', at, duration (s), peaks [0..1 ×96], transcript, tstate ('queued' | 'done' | 'error'), added}
-//   media     {id, entryId, kind ('audio' | 'photo'), mime, data (ArrayBuffer), created}
+//                photo: {id, kind: 'photo', at, w, h, taken (ms from EXIF) | null, gps {lat, lon} | null}
+//   media     {id, entryId, kind ('audio' | 'photo' | 'thumb'), mime, data (ArrayBuffer), created}
+//              (a photo's thumbnail is its own record, '<photo id>.t', so lists never load the big picture)
 //              (bytes as an ArrayBuffer, not a Blob: WebKit has lost Blobs kept in IndexedDB before)
 //   meta      {key, value}
 
@@ -59,6 +61,17 @@ export async function saveJournal(j) {
   journalCache = null;
   return j;
 }
+// a journal can go only when another is left; its entries move to that one
+export async function deleteJournal(id, moveTo) {
+  const d = await open();
+  const t = d.transaction(['journals', 'entries'], 'readwrite');
+  const es = await done(t.objectStore('entries').index('journalId').getAll(id));
+  for (const e of es) { e.journalId = moveTo; t.objectStore('entries').put(e); }
+  t.objectStore('journals').delete(id);
+  await new Promise((res, rej) => { t.oncomplete = res; t.onerror = () => rej(t.error); });
+  journalCache = null;
+  return es.length;
+}
 export async function addJournal(name, color) {
   const all = await journals();
   return saveJournal({ id: uid(), name, color, order: all.length, created: Date.now() });
@@ -93,11 +106,29 @@ export async function entriesBetween(from, to) {
 }
 export async function allEntries() { return (await done((await store('entries')).index('at').getAll())).reverse(); }
 export async function countEntries() { return done((await store('entries')).count()); }
+export async function entriesOnDay(day) { return (await done((await store('entries')).index('day').getAll(day))).sort((a, b) => b.at - a.at); }
+// the times of the oldest and newest entries (On This Day and the Timeline only go that far)
+async function edge(dir) {
+  const s = await store('entries');
+  return new Promise((res, rej) => { const r = s.index('at').openCursor(null, dir); r.onsuccess = () => res(r.result ? r.result.value.at : null); r.onerror = () => rej(r.error); });
+}
+export const firstAt = () => edge('next');
+// every day that has an entry ('YYYY-MM-DD', oldest first), read from the index without loading entries
+export async function entryDays() {
+  const s = await store('entries'), out = [];
+  return new Promise((res, rej) => {
+    const r = s.index('day').openKeyCursor(null, 'nextunique');
+    r.onsuccess = () => { const c = r.result; if (!c) return res(out); out.push(c.key); c.continue(); };
+    r.onerror = () => rej(r.error);
+  });
+}
+export const lastAt = () => edge('prev');
 
-// ---- media bytes (audio now, photos later)
+// ---- media bytes (voice memos, photos and their thumbnails)
 export async function putMedia(m) { await done((await store('media', 'readwrite')).put(m)); return m; }
 export async function getMedia(id) { return done((await store('media')).get(id)); }
 export async function deleteMedia(id) { await done((await store('media', 'readwrite')).delete(id)); }
+export async function mediaKeys() { return done((await store('media')).getAllKeys()); }
 
 // ---- small settings, kept in IndexedDB beside the entries so an export carries them
 export async function getMeta(key, fallback = null) { const r = await done((await store('meta')).get(key)); return r ? r.value : fallback; }
