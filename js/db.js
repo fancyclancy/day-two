@@ -2,7 +2,10 @@
 //   journals  {id, name, color, order, created}
 //   entries   {id, journalId, at (ms), day ('YYYY-MM-DD', local), title, text, tags[], media[],
 //              loc {lat, lon, place, area, country} | null, weather {temp, code, day} | null, created, updated}
-//   media     {id, entryId, kind ('audio' | 'photo'), mime, blob, ...}   (phase 2 onwards)
+//              media[] holds the light part of each attachment, so lists never touch the heavy bytes:
+//                audio: {id, kind: 'audio', at, duration (s), peaks [0..1 ×96], transcript, tstate ('queued' | 'done' | 'error'), added}
+//   media     {id, entryId, kind ('audio' | 'photo'), mime, data (ArrayBuffer), created}
+//              (bytes as an ArrayBuffer, not a Blob: WebKit has lost Blobs kept in IndexedDB before)
 //   meta      {key, value}
 
 const NAME = 'day-two', VERSION = 1;
@@ -67,9 +70,10 @@ export function newEntry(journalId, at = Date.now()) {
 }
 export const isEmpty = (e) => !e.title.trim() && !e.text.trim() && !e.media.length;
 export async function entry(id) { return done((await store('entries')).get(id)); }
-export async function saveEntry(e) {
+// touch: false keeps the edit time (a transcript arriving isn't an edit)
+export async function saveEntry(e, { touch = true } = {}) {
   e.day = dayKey(e.at);
-  e.updated = Date.now();
+  if (touch || !e.updated) e.updated = Date.now();
   await done((await store('entries', 'readwrite')).put(e));
   return e;
 }
@@ -89,6 +93,11 @@ export async function entriesBetween(from, to) {
 }
 export async function allEntries() { return (await done((await store('entries')).index('at').getAll())).reverse(); }
 export async function countEntries() { return done((await store('entries')).count()); }
+
+// ---- media bytes (audio now, photos later)
+export async function putMedia(m) { await done((await store('media', 'readwrite')).put(m)); return m; }
+export async function getMedia(id) { return done((await store('media')).get(id)); }
+export async function deleteMedia(id) { await done((await store('media', 'readwrite')).delete(id)); }
 
 // ---- small settings, kept in IndexedDB beside the entries so an export carries them
 export async function getMeta(key, fallback = null) { const r = await done((await store('meta')).get(key)); return r ? r.value : fallback; }

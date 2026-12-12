@@ -5,6 +5,8 @@ import * as db from './db.js';
 import * as geo from './geo.js';
 import { icon } from './icons.js';
 import { WAVE } from './motifs.js';
+import * as voice from './voice.js';
+import * as transcribe from './transcribe.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -196,6 +198,7 @@ function setupGestures() {
     const t = e.touches[0];
     if (BROWSER_EDGE && t.clientX < 24) { browserSwipeAt = performance.now(); return; }
     if (ownsSideways(e.target) && document.activeElement === e.target) return;   // a focused field keeps its own drags
+    if (e.target.closest?.('[data-scrub]')) return;   // a memo's waveform scrubs
     g = { x0: t.clientX, y0: t.clientY, lock: false, t: performance.now(), lastX: t.clientX, v: 0 };
     document.addEventListener('touchmove', onMove, { passive: false });
   }, { passive: true });
@@ -300,7 +303,10 @@ function cardHTML(e, j) {
   let title = e.title.trim(), body = e.text.trim();
   if (!title) { const lines = body.split('\n'); title = lines.shift().trim(); body = lines.join(' ').trim(); }
   const has = (k) => e.media?.some(m => m.kind === k);
-  const marks = (has('audio') ? icon('mic') : '') + (has('photo') ? icon('photo') : '');
+  const memos = (e.media || []).filter(m => m.kind === 'audio');
+  if (!title && !body && memos.length) { title = memos.length > 1 ? `${memos.length} voice memos` : 'Voice memo'; body = memos.map(m => m.transcript).filter(Boolean).join(' '); }
+  const secs = memos.reduce((t, m) => t + (m.duration || 0), 0);
+  const marks = (memos.length ? `<span class="mk">${icon('mic')}<span class="num">${voice.clock(secs)}</span></span>` : '') + (has('photo') ? icon('photo') : '');
   const place = geo.placeLine(e.loc);
   return `<a class="card field j-${j.color}${e.id === freshId ? ' fresh' : ''}" href="#/e/${e.id}">
     <div class="top"><h2>${title ? h(title) : '<span class="untitled">Untitled</span>'}</h2><span class="time">${h(timeOf(e.at))}</span></div>
@@ -349,7 +355,15 @@ async function viewToday() {
     </section>
     <div class="cards">${cards}</div>`;
   freshId = null;
+  // press and hold + to start a voice memo straight away
+  const plus = $('.filters [data-act="new"]');
+  let holdTimer = 0, held = false;
+  plus.addEventListener('pointerdown', () => { held = false; clearTimeout(holdTimer); holdTimer = setTimeout(() => { held = true; plus.classList.add('held'); newEntry({ record: true }); }, 420); });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(t => plus.addEventListener(t, () => clearTimeout(holdTimer)));
+  plus.addEventListener('contextmenu', (ev) => ev.preventDefault());
+  view().onpointerdown = null;
   view().onclick = async (ev) => {
+    if (held && ev.target.closest('.filters [data-act="new"]')) { held = false; return; }
     const f = ev.target.closest('[data-filter]');
     if (f) { filter = f.dataset.filter; sessionStorage.setItem('daytwo.filter', filter); await transition('fade', viewToday); return; }
     const a = ev.target.closest('[data-act]');
@@ -373,11 +387,12 @@ async function viewToday() {
 // ------------------------------------------------------------------ ENTRY EDITOR
 // A new entry lives only in memory until something is written; leaving it empty discards it.
 const drafts = new Map();
-async function newEntry() {
+async function newEntry({ record = false } = {}) {
   const journals = await db.journals();
   const jid = journals.some(j => j.id === settings.lastJournal) ? settings.lastJournal : journals[0].id;
   const e = db.newEntry(jid);
   e.isNew = true;
+  e.recordNow = record;
   drafts.set(e.id, e);
   if (settings.autoLocation) locate(e);
   nav(`#/e/${e.id}`);
@@ -397,9 +412,9 @@ async function locate(e, { fresh = false } = {}) {
   }
   paintSide(e);
 }
-const stripTransient = (e) => { const { isNew, locating, locDenied, ...rest } = e; return rest; };
+const stripTransient = (e) => { const { isNew, locating, locDenied, recordNow, ...rest } = e; return rest; };
 // save without the editor's own flags, and carry the stored day and edit time back
-async function store(e) { const s = await db.saveEntry(stripTransient(e)); e.updated = s.updated; e.day = s.day; return e; }
+async function store(e, opts) { const s = await db.saveEntry(stripTransient(e), opts); e.updated = s.updated; e.day = s.day; return e; }
 let editing = null;   // the entry open in the editor
 
 function sideHTML(e) {
@@ -436,8 +451,12 @@ async function viewEntry(id) {
       <div class="ed-side">${sideHTML(e)}</div>
     </section>
     <textarea class="ed-title" rows="1" placeholder="Title" aria-label="Title" autocomplete="off" enterkeyhint="next">${h(e.title)}</textarea>
+    <section class="memos" aria-label="Voice memos">${e.media.filter(m => m.kind === 'audio').map(memoHTML).join('')}</section>
     <textarea class="ed-text" placeholder="What happened today?" aria-label="Entry">${h(e.text)}</textarea>
-    <p class="ed-foot"></p>`;
+    <p class="ed-foot"></p>
+    <div class="ed-tools"><div class="in">
+      <button class="tool" data-act="record"><span class="sun">${icon('mic', 18)}</span><span>Record</span></button>
+    </div></div>`;
   const title = $('.ed-title'), text = $('.ed-text'), done = $('[data-act="done"]'), foot = $('.ed-foot');
   const grow = (el = text) => { el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px'; };
   const footText = () => { foot.textContent = e.isNew ? 'Saved on this phone as you write.' : `Saved on this phone · edited ${fmt(e.updated, { day: 'numeric', month: 'short' })}, ${timeOf(e.updated)}`; };
@@ -459,7 +478,7 @@ async function viewEntry(id) {
   title.addEventListener('input', () => { if (title.value.includes('\n')) title.value = title.value.replace(/\s*\n\s*/g, ' '); grow(title); later(); });
   text.addEventListener('input', () => { grow(); later(); });
   title.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); text.focus(); } });
-  const typing = () => { done.hidden = !(document.activeElement === title || document.activeElement === text); };
+  const typing = () => { const t = document.activeElement === title || document.activeElement === text; done.hidden = !t; document.body.classList.toggle('typing', t); };
   [title, text].forEach(el => { el.addEventListener('focus', typing); el.addEventListener('blur', () => setTimeout(typing, 0)); });
   const flush = () => { if (timer || document.visibilityState === 'hidden') save(); };
   document.addEventListener('visibilitychange', flush);
@@ -490,17 +509,266 @@ async function viewEntry(id) {
       if (!e.isNew) save();
     });
     if (act === 'place') placeSheet(e);
+    if (act === 'record') record();
+    const memoEl = a.closest('.memo'), m = memoEl && e.media.find(x => x.id === memoEl.dataset.m);
+    if (!m) return;
+    if (act === 'play') { if (!voice.player.has(m.id)) await prepare(m); voice.player.toggle(m.id, tick(m)); }
+    if (act === 'memo-menu') memoMenu(m);
+    if (act === 'transcribe') askTranscribe(m);
+    if (act === 'retry') { if (m.tstate === 'error') { m.tstate = 'queued'; await store(e, { touch: false }); paintMemo(m); } transcribe.enqueue(e.id, m.id); }
+    if (act === 'add-tx' && m.transcript && !m.added) {
+      const cur = text.value.trimEnd();
+      text.value = (cur ? cur + '\n\n' : '') + m.transcript;
+      m.added = true; grow(); await save(); paintMemo(m);
+    }
   };
+
+  // ---- voice memos
+  const memoEl = (m) => $(`.memo[data-m="${m.id}"]`);
+  function paintMemo(m) { const el = memoEl(m); if (el) $('.memo-text', el).innerHTML = memoTextHTML(m); }
+  // the play head: how far along, the time, and play/pause
+  const tick = (m) => () => {
+    const el = memoEl(m); if (!el) return;
+    const t = voice.player.time(m.id), playing = voice.player.playing(m.id);
+    el.style.setProperty('--p', Math.min(1, t / (m.duration || 1)).toFixed(4));
+    el.classList.toggle('playing', !!playing);
+    $('.memo-time', el).textContent = playing || t > .05 ? voice.clock(t) : voice.clock(m.duration);
+    $('.memo-play', el).setAttribute('aria-label', playing ? 'Pause voice memo' : 'Play voice memo');
+  };
+  // load each memo's audio before it's tapped (iOS only starts playback inside the tap itself)
+  const prepare = async (m) => { const r = await db.getMedia(m.id); if (r) voice.player.prepare(m.id, r.data, r.mime); };
+  e.media.filter(m => m.kind === 'audio').forEach(prepare);
+  fitWaves(e.media);
+  const refit = () => fitWaves(e.media);
+  addEventListener('resize', refit);
+  // drag along the waveform to move through the memo
+  view().onpointerdown = (ev) => {
+    const w = ev.target.closest('[data-scrub]'); if (!w) return;
+    const m = e.media.find(x => x.id === w.closest('.memo').dataset.m); if (!m) return;
+    const r = w.getBoundingClientRect();
+    const to = (x) => voice.player.seek(m.id, Math.max(0, Math.min(1, (x - r.left) / r.width)) * (m.duration || 0), tick(m));
+    if (!voice.player.has(m.id)) { prepare(m).then(() => to(ev.clientX)); return; }
+    to(ev.clientX);
+    w.setPointerCapture?.(ev.pointerId);
+    const move = (mv) => to(mv.clientX);
+    const up = () => { w.removeEventListener('pointermove', move); w.removeEventListener('pointerup', up); w.removeEventListener('pointercancel', up); };
+    w.addEventListener('pointermove', move); w.addEventListener('pointerup', up); w.addEventListener('pointercancel', up);
+  };
+  const unsub = transcribe.subscribe(() => e.media.forEach(m => m.kind === 'audio' && paintMemo(m)));
+
+  function record() {
+    document.activeElement?.blur?.();
+    recordSheet(async (r) => {
+      const data = await r.blob.arrayBuffer();
+      if (data.byteLength < 800 || r.seconds < .5) return;   // a tap, not a memo
+      let a;
+      try { a = await voice.analyse(data); } catch (err) { console.warn(err); a = { duration: r.seconds, peaks: [] }; }
+      const m = { id: db.uid(), kind: 'audio', at: Date.now(), duration: Math.round(a.duration * 10) / 10, peaks: a.peaks, transcript: '' };
+      await db.putMedia({ id: m.id, entryId: e.id, kind: 'audio', mime: r.mime, data, created: Date.now() });
+      if (whisperOn) m.tstate = 'queued';
+      e.media.push(m);
+      await save();
+      voice.player.prepare(m.id, data, r.mime);
+      $('.memos').insertAdjacentHTML('beforeend', memoHTML(m));
+      memoEl(m)?.classList.add('fresh');
+      fitWaves(e.media);
+      if (whisperOn) transcribe.enqueue(e.id, m.id);
+    });
+  }
+  function memoMenu(m) {
+    const s = sheet(`<h2>Voice memo</h2><p class="sub">${h(voice.clock(m.duration))} · recorded ${h(timeOf(m.at))}</p>
+      <ul class="opts">
+        ${m.transcript ? `<li><button class="opt" data-x="copy">${icon('lines')}Copy transcript</button></li>` : ''}
+        <li><button class="opt danger" data-x="del">${icon('trash')}Delete voice memo</button></li>
+      </ul>`);
+    s.el.addEventListener('click', async (ev) => {
+      const b = ev.target.closest('[data-x]'); if (!b) return;
+      if (b.dataset.x === 'copy') { try { await navigator.clipboard.writeText(m.transcript); } catch {} closeSheet(); return; }
+      if (b.dataset.x === 'del' && !b.classList.contains('sure')) { b.classList.add('sure'); b.lastChild.textContent = 'Tap again to delete'; return; }
+      closeSheet();
+      voice.player.forget(m.id);
+      e.media = e.media.filter(x => x.id !== m.id);
+      memoEl(m)?.remove();
+      await transcribe.dequeue(m.id);
+      await db.deleteMedia(m.id);
+      await save();
+    });
+  }
+  function askTranscribe(m) {
+    const s = sheet(`<h2>Transcribe voice memos</h2>
+      <p class="sub">Day Two can turn your memos into text on this phone, using the Whisper speech model (English). The model is a one-time download of about ${transcribe.MODEL_MB} MB, best on Wi-Fi. After that it works offline, and your recordings never leave the phone.</p>
+      <div class="actions"><button class="btn" data-x="go">Download and transcribe</button><button class="btn quiet" data-x="cancel">Not now</button></div>`);
+    s.el.addEventListener('click', async (ev) => {
+      const b = ev.target.closest('[data-x]'); if (!b) return;
+      closeSheet();
+      if (b.dataset.x !== 'go') return;
+      whisperOn = true;
+      // this entry's memos go first; later memos transcribe on their own
+      for (const x of e.media) if (x.kind === 'audio' && x.tstate !== 'done') x.tstate = 'queued';
+      await store(e, { touch: false });
+      for (const x of e.media) if (x.tstate === 'queued') await transcribe.enqueue(e.id, x.id);
+      await transcribe.turnOn();
+      e.media.forEach(x => x.kind === 'audio' && paintMemo(x));
+    });
+  }
   // a brand-new entry opens ready to type (iOS only raises the keyboard inside the tap's own task, so
   // this works in a browser tab and on desktop; on the phone one tap on the page starts writing)
-  if (e.isNew) requestAnimationFrame(() => text.focus({ preventScroll: true }));
+  if (e.recordNow) { e.recordNow = false; record(); }
+  else if (e.isNew) requestAnimationFrame(() => text.focus({ preventScroll: true }));
 
   cleanup = async () => {
     document.removeEventListener('visibilitychange', flush);
     removeEventListener('pagehide', flush);
+    document.body.classList.remove('typing');
+    removeEventListener('resize', refit);
+    unsub();
+    voice.player.clear();
     await save();
     editing = null;
   };
+}
+
+// ------------------------------------------------------------------ VOICE MEMOS
+let whisperOn = false;
+function memoHTML(m) {
+  return `<div class="memo" data-m="${m.id}">
+    <div class="memo-row">
+      <button class="memo-play" data-act="play" aria-label="Play voice memo">${icon('play', 20).replace('class="ic"', 'class="ic i-play"')}${icon('pause', 20).replace('class="ic"', 'class="ic i-pause"')}</button>
+      <div class="memo-wave" data-scrub></div>
+      <span class="memo-time num">${voice.clock(m.duration)}</span>
+      <button class="memo-more" data-act="memo-menu" aria-label="Voice memo options">${icon('more', 20)}</button>
+    </div>
+    <div class="memo-text" aria-live="polite">${memoTextHTML(m)}</div>
+  </div>`;
+}
+// waveforms are drawn once the memo is on screen, at the width it has there
+function fitWaves(list) {
+  for (const w of $$('.memo-wave')) {
+    const m = list.find(x => x.id === w.closest('.memo').dataset.m), W = Math.round(w.clientWidth);
+    if (!m || !W || +w.dataset.w === W) continue;
+    w.dataset.w = W;
+    const svg = voice.waveSVG(m.peaks, W);
+    w.innerHTML = `${svg}<div class="played">${svg}</div>`;
+  }
+}
+function memoTextHTML(m) {
+  const st = transcribe.status;
+  if (m.tstate === 'done') {
+    if (!m.transcript) return `<p class="tx-note">No speech heard in this memo.</p>`;
+    return `<p class="tx">${h(m.transcript)}</p>
+      <div class="tx-acts">${m.added ? `<span class="tx-added">${icon('check', 16)}Added to the entry</span>` : `<button class="pill sm" data-act="add-tx">${icon('plus', 16)}Add to entry</button>`}</div>`;
+  }
+  if (st.current === m.id) {
+    if (st.phase === 'model') {
+      const pct = Math.round(st.progress * 100);
+      return `<p class="tx-note">Getting the speech model ready${pct > 0 && pct < 99 ? ` · ${pct}%` : '…'}</p><div class="bar" aria-hidden="true"><i style="width:${Math.max(3, pct)}%"></i></div>`;
+    }
+    return `<p class="tx-note working">Transcribing…</p>`;
+  }
+  if (m.tstate === 'queued') {
+    if (st.error === 'offline') return `<p class="tx-note">Waiting for a connection to download the speech model.</p>`;
+    if (st.error === 'model') return `<p class="tx-note">The speech model didn't load.</p><div class="tx-acts"><button class="pill sm" data-act="retry">Try again</button></div>`;
+    return `<p class="tx-note">Waiting to transcribe…</p>`;
+  }
+  if (m.tstate === 'error') return `<p class="tx-note">This memo couldn't be transcribed.</p><div class="tx-acts"><button class="pill sm" data-act="retry">Try again</button></div>`;
+  return `<div class="tx-acts"><button class="pill sm" data-act="transcribe">${icon('lines', 16)}Transcribe</button></div>`;
+}
+
+// The recorder: a sheet with the time, a live waveform and the sun-disk button (pause / resume). Done, a
+// tap on the scrim or a drag down all keep the memo; only Discard (tapped twice) throws it away.
+function recordSheet(onSave) {
+  if (!voice.canRecord()) {
+    const s = sheet(`<h2>Recording isn't available</h2><p class="sub">This browser can't record audio. Open Day Two from your Home Screen, or in Safari.</p>
+      <div class="actions"><button class="btn quiet" data-close>Close</button></div>`);
+    $('[data-close]', s.el).addEventListener('click', () => closeSheet());
+    return;
+  }
+  const rec = new voice.Recorder();
+  let over = false, raf = 0, lastPush = 0;
+  const levels = [];
+  const s = sheet(`<h2 class="vh">Voice memo</h2>
+    <div class="rec">
+      <div class="rec-time num" aria-live="off">0:00</div>
+      <p class="rec-state"><span class="rdot"></span><span class="rlabel">Starting…</span></p>
+      <canvas class="rec-wave" aria-hidden="true"></canvas>
+      <div class="rec-ctl">
+        <button class="rec-x" data-r="cancel">Discard</button>
+        <button class="rec-btn" data-r="toggle" aria-label="Pause" disabled><span class="disk"></span><span class="glyph">${icon('pause', 30).replace('class="ic"', 'class="ic i-pause"')}${icon('mic', 30).replace('class="ic"', 'class="ic i-mic"')}</span></button>
+        <button class="pill solid rec-done" data-r="done" disabled>Done</button>
+      </div>
+    </div>`, { onClose: () => finish(true) });
+  const el = s.el, cv = $('.rec-wave', el), timeEl = $('.rec-time', el), label = $('.rlabel', el), btn = $('.rec-btn', el);
+  el.classList.add('rec-sheet');
+  // iOS lets the level meter start only inside a tap: the finger lifting off + is enough
+  const unlock = () => rec.unlock();
+  document.addEventListener('touchend', unlock, true); document.addEventListener('click', unlock, true);
+
+  async function finish(keep) {
+    if (over) return; over = true;
+    cancelAnimationFrame(raf);
+    document.removeEventListener('touchend', unlock, true); document.removeEventListener('click', unlock, true);
+    if (openSheet?.el === el) closeSheet();
+    if (rec.state === 'idle') return;
+    if (!keep) { rec.cancel(); return; }
+    const r = await rec.stop();
+    try { await onSave(r); } catch (err) { console.error(err); }
+  }
+  rec.onInterrupt = () => finish(true);
+
+  const draw = (now) => {
+    if (over) return;
+    const t = rec.elapsed();
+    timeEl.textContent = voice.clock(Math.floor(t));
+    if (t >= voice.MAX_SECONDS) { finish(true); return; }
+    const lv = rec.level();
+    btn.style.setProperty('--lv', lv.toFixed(3));
+    if (now - lastPush > 70) { lastPush = now; if (rec.state === 'recording') levels.push(lv); if (levels.length > 400) levels.splice(0, 200); }
+    const dpr = devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+    if (cv.width !== Math.round(W * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+    const g = cv.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    g.strokeStyle = getComputedStyle(cv).color; g.lineWidth = 3; g.lineCap = 'round';
+    g.beginPath();
+    const n = Math.floor(W / 6);
+    for (let i = 0; i < n; i++) {
+      const v = levels[levels.length - n + i];
+      const x = i * 6 + 3, hh = v == null ? 1.5 : Math.max(1.5, v * (H - 6));
+      g.moveTo(x, H / 2 - hh / 2); g.lineTo(x, H / 2 + hh / 2);
+    }
+    g.globalAlpha = 1; g.stroke();
+    raf = requestAnimationFrame(draw);
+  };
+
+  el.addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-r]'); if (!b || over) return;
+    const r = b.dataset.r;
+    if (r === 'done') finish(true);
+    if (r === 'toggle') {
+      if (rec.state === 'recording') rec.pause(); else rec.resume();
+      const rec_ = rec.state === 'recording';
+      el.classList.toggle('paused', !rec_); label.textContent = rec_ ? 'Recording' : 'Paused';
+      btn.setAttribute('aria-label', rec_ ? 'Pause' : 'Resume');
+    }
+    if (r === 'cancel') {
+      if (rec.elapsed() < 3 || b.classList.contains('sure')) { finish(false); return; }
+      b.classList.add('sure'); b.textContent = 'Tap again to discard';
+      setTimeout(() => { b.classList.remove('sure'); b.textContent = 'Discard'; }, 3000);
+    }
+  });
+
+  rec.start().then(() => {
+    if (over) { rec.cancel(); return; }
+    label.textContent = 'Recording';
+    btn.disabled = false; $('.rec-done', el).disabled = false;
+    raf = requestAnimationFrame(draw);
+  }).catch((err) => {
+    over = true; rec.release();
+    const denied = err?.name === 'NotAllowedError' || err?.name === 'SecurityError';
+    $('.rec', el).innerHTML = `<div class="rec-err"><h3>${denied ? 'Day Two can\'t use the microphone' : 'The microphone didn\'t start'}</h3>
+      <p class="sub">${denied ? 'Allow it in Settings › Apps › Safari › Microphone, then try again.' : h(err?.message || 'Try again in a moment.')}</p>
+      <div class="actions"><button class="btn quiet" data-close>Close</button></div></div>`;
+    $('[data-close]', el).addEventListener('click', () => closeSheet());
+  });
 }
 
 function confirmDelete(e) {
@@ -582,6 +850,15 @@ async function boot() {
   } catch (e) {
     const m = $('#splash-msg'); m.hidden = false; m.textContent = 'Day Two could not open its storage: ' + e.message; return;
   }
+  whisperOn = await transcribe.isOn();
+  transcribe.setResultHandler(async (entryId, mediaId, patch) => {
+    const target = editing?.id === entryId ? editing : await db.entry(entryId);
+    const m = target?.media?.find(x => x.id === mediaId); if (!m) return;
+    Object.assign(m, patch);
+    if (target === editing) { if (!editing.isNew) await store(editing, { touch: false }); }
+    else await db.saveEntry(target, { touch: false });
+  });
+  setTimeout(() => transcribe.pump(), 1500);
   // an entry link from an earlier session that was never written in: start on Today instead
   if (/^#\/e\//.test(location.hash) && !(await db.entry(location.hash.slice(4)))) { history.replaceState(null, '', '#/'); navStack[0] = lastHash = '#/'; }
   addEventListener('hashchange', onHashChange);
