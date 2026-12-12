@@ -182,12 +182,12 @@ body.ready #splash { opacity: 0; pointer-events: none; transition: opacity .3s c
 @media (prefers-color-scheme: dark) { .motif-wave { --teal: #5E968F; } }
 
 /* ---------------------------------------------------------------- entry editor */
-.ed-bar {
+.ed-bar, .pbar {
   position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: var(--s2);
   margin: calc(-1 * (var(--safe-t) + var(--s3))) calc(-1 * var(--gutter)) 0; padding: calc(var(--safe-t) + 6px) 12px 6px;
   background: var(--paper); border-bottom: 1px solid transparent; transition: border-color .15s ease;
 }
-body.scrolled .ed-bar { border-bottom-color: var(--rule); }
+body.scrolled .ed-bar, body.scrolled .pbar { border-bottom-color: var(--rule); }
 .ed-bar .jpick { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 12px 0 10px; margin: 0 auto; border-radius: 999px; border: 1px solid var(--rule); font-size: 15px; font-weight: 600; max-width: 56vw; }
 .ed-bar .jpick span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ed-bar .jpick .ic { width: 16px; height: 16px; color: var(--ink-2); }
@@ -306,6 +306,64 @@ body.typing .ed-tools { display: none; }
 .rec-sheet.paused .rec-btn .i-mic { display: block; }
 .rec-err { width: 100%; }
 .rec-err h3 { font-size: 20px; line-height: 26px; font-weight: 600; }
+
+/* ---------------------------------------------------------------- calendar
+   Year: month tiles in the colour of the journal written in most that month (empty months stay paper).
+   A day with entries is a disc in its journal's colour; in the tile's own journal the disc turns over
+   (the tile's text colour, with the tile's colour as its number). Today is the ochre sun disk. */
+.pbar .round:first-child { margin-left: -4px; }
+.cal-head { margin-top: var(--s2); padding-bottom: var(--s4); border-bottom: 1px solid var(--rule); }
+.cal-head .row { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); }
+.cal-head .wd { font-size: 17px; font-weight: 600; line-height: 22px; }
+.cal-head .big { font-size: 92px; line-height: .86; font-weight: 600; letter-spacing: -.04em; margin: 10px 0 10px -3px; }
+.cal-head .big.month { font-size: clamp(40px, 14vw, 64px); line-height: .9; letter-spacing: -.03em; text-transform: uppercase; margin: 8px 0 10px -2px; white-space: nowrap; }
+.cal-head .sum { font-size: 15px; line-height: 20px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.steps { display: flex; gap: var(--s2); }
+.round.outline:disabled { opacity: .28; pointer-events: none; }
+
+.ygrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: var(--s5); }
+.ytile { --t-on: var(--on-j); --t-bg: var(--j); display: block; padding: 12px 8px 10px; border-radius: 20px; transition: transform .09s ease, filter .12s ease; }
+.ytile.blank { --t-on: var(--ink); border: 1px solid var(--rule); }
+.ytile.blank.later { color: var(--ink-3); --t-on: var(--ink-3); }
+.ytile:active { transform: scale(.97); filter: brightness(.96); }
+.ytile .th { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s2); padding: 0 6px 8px; font-size: 16px; line-height: 20px; font-weight: 600; }
+.ytile .th .c { font-size: 13px; font-weight: 500; }
+.mini { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); row-gap: 2px; font-size: 11px; line-height: 1; font-weight: 500; font-variant-numeric: tabular-nums; text-align: center; }
+.mini b { font-size: 10px; font-weight: 600; opacity: .7; padding-bottom: 4px; }
+.mini i { display: grid; place-items: center; justify-self: center; width: 20px; height: 20px; border-radius: 50%; font-style: normal; opacity: .8; }
+.mini i.has { opacity: 1; font-weight: 700; background: var(--j); color: var(--on-j); }
+.mini i.has.same { background: var(--t-on); color: var(--t-bg); }
+.mini i.today { opacity: 1; font-weight: 700; background: var(--ochre); color: var(--dark-on); box-shadow: 0 0 0 1.5px var(--t-on); }
+
+/* month: a big grid; the chosen day's entries sit underneath */
+.wkrow, .mgrid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.wkrow { margin-top: var(--s5); font-size: 13px; line-height: 18px; font-weight: 600; color: var(--ink-3); text-align: center; }
+.mgrid { margin-top: 6px; touch-action: pan-y; }
+.mday { position: relative; display: flex; flex-direction: column; align-items: center; aspect-ratio: 1 / 1.1; border-radius: 12px; padding-top: 5px; font-size: 15px; font-weight: 500; transition: transform .09s ease, filter .12s ease; }
+.mday:active { transform: scale(.93); }
+.mday.has { font-weight: 600; }
+.mday.has:active { filter: brightness(.96); }
+.mday .n { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; line-height: 1; }
+.mday.later { color: var(--ink-3); }
+.mday.today .n { background: var(--ochre); color: var(--dark-on); font-weight: 700; }
+.mday.today.j-ochre .n { box-shadow: 0 0 0 1.5px var(--on-j); }
+.mday[aria-pressed="true"] { outline: 2px solid var(--ink); outline-offset: 2px; }
+/* other journals written in that day as small discs, then how many entries when there is more than one */
+.mday .mk { position: absolute; left: 0; right: 0; bottom: 4px; display: flex; align-items: center; justify-content: center; gap: 3px; font-size: 11px; line-height: 12px; font-weight: 700; }
+.mday .mk b { width: 7px; height: 7px; border-radius: 50%; background: var(--j); box-shadow: 0 0 0 1.5px currentColor; }
+.mbody.from-r, .cal-head.from-r { animation: m-in-r .32s var(--ease) both; }
+.mbody.from-l, .cal-head.from-l { animation: m-in-l .32s var(--ease) both; }
+@keyframes m-in-r { from { transform: translateX(28px); opacity: 0; } }
+@keyframes m-in-l { from { transform: translateX(-28px); opacity: 0; } }
+.dpanel { margin-top: var(--s6); }
+.dpanel.swap { animation: vt-fade-in .2s ease both; }
+.dp-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s3); padding-bottom: 10px; border-bottom: 1px solid var(--rule); }
+.dp-head h2 { font-size: 20px; line-height: 26px; font-weight: 600; }
+.dp-head span { font-size: 15px; color: var(--ink-3); }
+.dpanel .cards { margin-top: var(--s4); }
+.dp-none { margin-top: var(--s4); font-size: 15px; line-height: 21px; color: var(--ink-2); }
+.dp-write { margin-top: var(--s4); }
+.dpanel .empty { padding-top: var(--s4); }
 
 /* ---------------------------------------------------------------- sheets (they float: the one place with shadows) */
 .sheet-scrim { position: fixed; inset: 0; z-index: 50; background: var(--scrim); opacity: 0; transition: opacity .28s ease; }

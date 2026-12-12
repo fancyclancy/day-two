@@ -7,7 +7,7 @@
 // jsDelivr URL, fetched by the transcription worker) is kept here in LIB, so transcription works offline.
 const LIB = 'daytwo-lib-v1';
 const LIB_URLS = ['https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/dist/transformers.min.js'];
-const SHELL = 'daytwo-shell-v2';
+const SHELL = 'daytwo-shell-v3';
 const SHELL_FILES = ['./', 'index.html', 'styles.css', 'day-two-v1.webmanifest',
   'js/app.js', 'js/db.js', 'js/geo.js', 'js/icons.js', 'js/motifs.js',
   'js/voice.js', 'js/transcribe.js', 'js/whisper-worker.js',
