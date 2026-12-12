@@ -68,8 +68,8 @@ Quick capture: press and hold **+** to start a voice memo straight away.
 2. **Voice memos**: recorder sheet, waveform playback, Whisper transcription worker. **Built 2026-12-12** (see `CLAUDE.md`). The model is opt-in: the first Transcribe tap explains the ~80 MB one-time download; after that every new memo transcribes by itself.
 3. **Calendar**: year grid → month → day. **Built 2026-12-12** (see `CLAUDE.md`). The chosen day's entries sit under the month grid rather than on a page of their own; photo thumbnails on days wait for photos (phase 5).
 4. **Map**: paper style, clustered journal pins, entry sheet. **Built 2026-12-12** (see `CLAUDE.md`). Tapping a cluster zooms in to it rather than opening a sheet; a pin opens the sheet of its entries.
-5. **Timeline**, photos, tags, search, On This Day.
-6. **Lock**, export/import with Markdown, settings.
-7. **Polish** with Impeccable + taste: motion, transitions, accessibility (contrast check), then publish.
+5. **Timeline**, photos, tags, search, On This Day. **Built 2026-12-12** (see `CLAUDE.md`). The Timeline is Today's "All" pill, as in the reference; its arrows skip months with nothing written. Search and Settings got their own header buttons beside Calendar and Map.
+6. **Lock**, export/import with Markdown, settings. **Built 2026-12-12** (see `CLAUDE.md`).
+7. **Polish** with Impeccable + taste: motion, transitions, accessibility (contrast check), then publish. **Pass done 2026-12-12**: contrast checked for every journal colour (chips and search highlights now ≥6.8:1), Impeccable detector clean apart from the chosen typeface, dark mode checked. Not yet published; real-iPhone testing (photos from the camera roll, Face ID, share sheet) still to do.
 
 Each milestone is previewed on localhost, then published to GitHub Pages for testing on the phone (ask before publishing).
