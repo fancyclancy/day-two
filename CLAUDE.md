@@ -4,7 +4,7 @@ Personal journal PWA modelled on Day One. Plain HTML/CSS/JS in `app/` (no build 
 
 ## Running it
 
-- Preview: the `day-two` entry in `../.claude/launch.json` runs `pipeline/serve.py` on port 8791 (a static server that sends `Cache-Control: no-store`, so a reload always shows the latest edit).
+- Preview: the `day-two` entry in `../.claude/launch.json` runs `pipeline/serve.py` on port 8791 (a static server that sends `Cache-Control: no-store`, so a reload always shows the latest edit). `day-two-alt` runs the same on 8792 for when another session holds 8791; it is a separate origin, so its IndexedDB starts empty (seed test entries from the console with `await import('/js/db.js')`).
 - The service worker is **not registered on localhost** (a cached shell hides edits); add `?sw` to the URL to test it there, then unregister it again (an existing registration keeps serving the cached shell). Bump `SHELL` in `app/sw.js` whenever a shell file changes, and add new files to `SHELL_FILES`.
 - The Claude app's built-in browser refuses service workers on outside sites (Oppslag's too), so the live site can't be checked for offline support there; test the worker on localhost with `?sw`.
 
@@ -20,7 +20,7 @@ Public repo `fancyclancy/day-two`, live at https://fancyclancy.github.io/day-two
 |---|---|
 | `app/index.html` | Shell: theme-colour and launch-screen setup before first paint, launch images, `#splash`, `#pagebg`, `#view`, `#sheet-root` |
 | `app/styles.css` | Tokens at the top (paper, ink, journal colours with their `--on-j` text colour), Today, editor, sheets, page transitions, swipe-back |
-| `app/js/app.js` | Router, View Transitions and swipe-back (ported from Oppslag, without the menu), Today, entry editor, sheets |
+| `app/js/app.js` | Router, View Transitions and swipe-back (ported from Oppslag, without the menu), Today, Calendar (year `#/cal/YYYY`, month `#/cal/YYYY-MM`), entry editor, sheets |
 | `app/js/db.js` | IndexedDB `day-two`: `journals`, `entries`, `media`, `meta`. Seeds Personal / Travel / Dreams on first open |
 | `app/js/voice.js` | Recording (`Recorder`: MediaRecorder, live level, pause/resume), decoding for duration + 96 waveform peaks, 16 kHz samples for Whisper, the waveform SVG, one shared `player` |
 | `app/js/transcribe.js` | Transcription queue (meta `tqueue`, survives restarts), runs one memo at a time in the worker; `status` + `subscribe` for the editor; off until the owner agrees to the download (meta `whisper.on`) |
@@ -40,4 +40,6 @@ Public repo `fancyclancy/day-two`, live at https://fancyclancy.github.io/day-two
 - Times follow the phone's locale (`toLocaleString`), so 12/24-hour matches iOS.
 - **Voice memos.** `entry.media[]` holds the light part (duration, peaks, transcript, `tstate`); the bytes live in the `media` store as an ArrayBuffer (not a Blob: WebKit has lost IndexedDB Blobs). A transcript landing is saved with `{touch: false}` so it doesn't count as an edit. Each memo's `<audio>` is made when the editor opens, because iOS only starts playback inside the tap. Closing the recorder any way but Discard keeps the memo. Max 20 minutes.
 - **Testing memos in the preview:** the built-in browser blocks the microphone. Stand in a fake one from the console: replace `navigator.mediaDevices.getUserMedia` with a function returning a `MediaStreamAudioDestinationNode` stream that plays a clip (make one with `say -o x.aiff "…" && afconvert -f m4af -d aac x.aiff x.m4a`, put it in `app/_test/` and delete it afterwards). The stream stops when the clip ends, so the saved length can be shorter than the timer.
+- **Calendar.** Page depth (which way a page slides): Today 0, year 1, month 2, entry 3. Stepping between months or years doesn't navigate: `swapHash()` rewrites the address and the top of the nav stack in place, so Back still goes to the page underneath. A month tile takes the colour of the journal with most entries that month, a day the journal with most entries that day (ties go to the latest entry); a day disc in the tile's own colour turns over (tile text colour, tile colour number). Today is the ochre sun disk. Weeks start on Monday. "Write on this day" dates the entry that day at the current time and adds no place (place is only added to an entry about now). The month grid takes horizontal swipes for next/previous month (`data-hswipe`); the left 28 px still swipe back. No future years; months up to December of this year.
+- A page that wants something done once it is in place and scrolled sets `landing` (the year view centres the month you last looked at, or this month, unless Back restored a scroll position).
 - Navigation: always `nav(hash)`, never `location.hash =` (the Home Screen app keeps one history entry; see Oppslag's CLAUDE.md for why).

@@ -77,18 +77,27 @@ const releaseMs = (dist, v, max) => Math.round(Math.max(180, Math.min(max, Math.
 const routes = [
   [/^#?\/?$/, () => viewToday()],
   [/^#\/e\/([\w-]+)$/, (m) => viewEntry(m[1])],
+  [/^#\/cal(?:\/(\d{4}))?$/, (m) => viewYear(m[1] ? +m[1] : new Date().getFullYear())],
+  [/^#\/cal\/(\d{4})-(\d{2})$/, (m) => +m[2] >= 1 && +m[2] <= 12 ? viewMonth(+m[1], +m[2] - 1) : nav(`#/cal/${m[1]}`)],
 ];
-const depth = (hash) => /^#\/e\//.test(hash) ? 1 : 0;
+// how deep a page sits: Today 0, year 1, month 2, entry 3 (deeper slides in from the right)
+const depth = (hash) => /^#\/e\//.test(hash) ? 3 : /^#\/cal\/\d{4}-\d{2}$/.test(hash) ? 2 : /^#\/cal/.test(hash) ? 1 : 0;
 const navStack = [location.hash || '#/'];
 const scrollMem = new Map();
 let lastHash = location.hash || '#/';
 let cleanup = null;
+// a page can ask for one thing once it's in place and scrolled (the year view centres its month);
+// it's told whether a back navigation restored an earlier scroll position
+let landing = null;
+function land(restored) { const f = landing; landing = null; f?.(restored); }
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 
 async function route() {
   const c = cleanup; cleanup = null;
   await c?.();
   closeSheet(true);
+  landing = null;
+  view().onclick = view().onpointerdown = null;
   const hash = location.hash || '#/';
   for (const [re, fn] of routes) {
     const m = hash.match(re);
@@ -138,7 +147,7 @@ async function onHashChange() {
   }
   lastHash = hash;
   const y = dir === 'back' ? (scrollMem.get(hash) || 0) : 0;
-  await transition(instant ? 'none' : dir, async () => { await route(); window.scrollTo(0, y); });
+  await transition(instant ? 'none' : dir, async () => { await route(); window.scrollTo(0, y); land(dir === 'back' && scrollMem.has(hash)); });
   if (fromSwipe) endBackDrag();
 }
 let navSeq = 0, activeVT = null;
@@ -159,7 +168,13 @@ async function go(hash, dir) {
   history[OWN_HISTORY ? 'replaceState' : 'pushState'](null, '', hash);
   if (dir === 'back' || dir === 'none') navStack.splice(0, navStack.length, hash); else navStack.push(hash);
   lastHash = hash;
-  await transition(dir, async () => { await route(); window.scrollTo(0, 0); });
+  await transition(dir, async () => { await route(); window.scrollTo(0, 0); land(false); });
+}
+// change the page's address without a navigation (a calendar stepping to the next month)
+function swapHash(hash) {
+  history.replaceState(null, '', hash);
+  navStack[navStack.length - 1] = hash;
+  lastHash = hash;
 }
 
 // Swipe-back follows the finger from anywhere on a deeper page (Oppslag's gesture, without the menu).
@@ -199,6 +214,7 @@ function setupGestures() {
     if (BROWSER_EDGE && t.clientX < 24) { browserSwipeAt = performance.now(); return; }
     if (ownsSideways(e.target) && document.activeElement === e.target) return;   // a focused field keeps its own drags
     if (e.target.closest?.('[data-scrub]')) return;   // a memo's waveform scrubs
+    if (e.target.closest?.('[data-hswipe]') && t.clientX > 28) return;   // the month grid swipes between months (the edge still goes back)
     g = { x0: t.clientX, y0: t.clientY, lock: false, t: performance.now(), lastX: t.clientX, v: 0 };
     document.addEventListener('touchmove', onMove, { passive: false });
   }, { passive: true });
@@ -344,7 +360,8 @@ async function viewToday() {
       + es.map(e => cardHTML(e, byId.get(e.journalId) || journals[0])).join('')).join('');
   }
   view().innerHTML = `
-    <header class="t-greet"><div><h1>${greeting()}</h1><p>${todayCount ? `${plural(todayCount, 'entry', 'entries')} today` : 'Nothing written yet today'}</p></div></header>
+    <header class="t-greet"><div><h1>${greeting()}</h1><p>${todayCount ? `${plural(todayCount, 'entry', 'entries')} today` : 'Nothing written yet today'}</p></div>
+      <a class="round outline" href="#/cal/${new Date(now).getFullYear()}" aria-label="Calendar">${icon('cal', 20)}</a></header>
     <div class="filters" role="group" aria-label="Show">
       ${FILTERS.map(([k, label]) => `<button class="pill" data-filter="${k}" aria-pressed="${k === filter}">${label}</button>`).join('')}
       <button class="round outline" data-act="new" aria-label="New entry">${icon('plus', 20)}</button>
@@ -384,17 +401,198 @@ async function viewToday() {
   });
 }
 
+// ------------------------------------------------------------------ CALENDAR
+// Year: twelve month tiles, each in the colour of the journal written in most that month (empty months
+// stay paper), with the days that have entries marked. Month: a big grid of days filled with their
+// journal's colour; tap a day to see its entries below, or write on it. Today is the ochre sun disk.
+const cal = { day: null, month: null };   // the chosen day ('YYYY-MM-DD') and the last month looked at ('YYYY-MM')
+const ymKey = (y, m) => `${y}-${pad(m + 1)}`;
+const parseDay = (k) => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d).getTime(); };
+// writing on another day: that day, at the time it is now
+function dayAt(k) {
+  const t = parseDay(k);
+  if (t === startOfDay()) return Date.now();
+  const d = new Date(t), n = new Date();
+  d.setHours(n.getHours(), n.getMinutes(), 0, 0);
+  return d.getTime();
+}
+const weekInitials = () => Array.from({ length: 7 }, (_, i) => fmt(new Date(2026, 0, 5 + i).getTime(), { weekday: 'narrow' }));   // 5 Jan 2026 is a Monday
+const leadDays = (y, m) => (new Date(y, m, 1).getDay() + 6) % 7;   // weeks start on Monday, like "This week"
+const daysIn = (y, m) => new Date(y, m + 1, 0).getDate();
+// count entries per journal; a tie goes to the journal written in most recently (lists come newest first)
+function tally(list, keyOf) {
+  const out = new Map();
+  for (const e of list) {
+    const k = keyOf(e);
+    let t = out.get(k);
+    if (!t) out.set(k, t = { n: 0, j: new Map() });
+    t.n++; t.j.set(e.journalId, (t.j.get(e.journalId) || 0) + 1);
+  }
+  return out;
+}
+function topJournal(counts) { let best = null, max = 0; for (const [id, n] of counts) if (n > max) { max = n; best = id; } return best; }
+const stepBtns = (prevLabel, nextLabel, nextOff) => `<div class="steps">
+  <button class="round outline" data-step="-1" aria-label="${h(prevLabel)}">${icon('back', 18)}</button>
+  <button class="round outline" data-step="1" aria-label="${h(nextLabel)}"${nextOff ? ' disabled' : ''}>${icon('next', 18)}</button></div>`;
+
+async function viewYear(y) {
+  document.body.dataset.page = 'cal';
+  backTarget = '#/';
+  const thisYear = new Date().getFullYear();
+  if (y > thisYear) { swapHash(`#/cal/${thisYear}`); y = thisYear; }
+  const [list, journals] = await Promise.all([db.entriesBetween(new Date(y, 0, 1).getTime(), new Date(y + 1, 0, 1).getTime() - 1), db.journals()]);
+  const byId = new Map(journals.map(j => [j.id, j]));
+  const colorOf = (id) => (byId.get(id) || journals[0]).color;
+  const days = tally(list, e => e.day), months = tally(list, e => e.day.slice(0, 7));
+  const today = db.dayKey(Date.now()), nowMonth = today.slice(0, 7);
+  const initials = weekInitials();
+  const tiles = Array.from({ length: 12 }, (_, m) => {
+    const key = ymKey(y, m), mt = months.get(key);
+    const tc = mt ? colorOf(topJournal(mt.j)) : null;
+    let cells = '<i class="pad"></i>'.repeat(leadDays(y, m));
+    for (let d = 1; d <= daysIn(y, m); d++) {
+      const k = `${key}-${pad(d)}`, t = days.get(k);
+      let cls = '';
+      if (t) { const c = colorOf(topJournal(t.j)); cls = `has j-${c}${c === tc ? ' same' : ''}`; }
+      if (k === today) cls += ' today';
+      cells += `<i class="${cls}">${d}</i>`;
+    }
+    const name = fmt(new Date(y, m, 1).getTime(), { month: 'long' });
+    return `<a class="ytile ${tc ? `field j-${tc}` : 'blank'}${key > nowMonth ? ' later' : ''}" href="#/cal/${key}" data-m="${key}"
+      aria-label="${h(name)}${mt ? ', ' + plural(mt.n, 'entry', 'entries') : ''}">
+      <div class="th"><span>${h(name)}</span>${mt ? `<span class="c num">${mt.n}</span>` : ''}</div>
+      <div class="mini" aria-hidden="true">${initials.map(w => `<b>${h(w)}</b>`).join('')}${cells}</div></a>`;
+  }).join('');
+  const sum = list.length ? `${plural(list.length, 'entry', 'entries')} on ${plural(days.size, 'day')}` : y === thisYear ? 'Nothing written yet this year' : `Nothing written in ${y}`;
+  view().innerHTML = `
+    <div class="pbar"><button class="round" data-act="back" aria-label="Back to Today">${icon('back')}</button></div>
+    <section class="cal-head">
+      <div class="wd">Calendar</div><h1 class="big num">${y}</h1>
+      <div class="row"><p class="sum">${h(sum)}</p>${stepBtns(String(y - 1), String(y + 1), y >= thisYear)}</div>
+    </section>
+    <div class="ygrid">${tiles}</div>`;
+  view().onclick = (ev) => {
+    const b = ev.target.closest('[data-act="back"],[data-step]'); if (!b) return;
+    if (b.dataset.act === 'back') return goBack();
+    const ny = y + +b.dataset.step;
+    swapHash(`#/cal/${ny}`);
+    transition('fade', async () => { await viewYear(ny); window.scrollTo(0, 0); });
+  };
+  // arriving (not coming back to a remembered place): bring the month last looked at, or this month, into view
+  landing = (restored) => {
+    if (restored) return;
+    const focus = cal.month?.startsWith(y + '-') ? cal.month : y === thisYear ? nowMonth : null;
+    const tile = focus && $(`.ytile[data-m="${focus}"]`);
+    if (!tile) return;
+    const r = tile.getBoundingClientRect();
+    window.scrollTo(0, Math.max(0, scrollY + r.top + r.height / 2 - innerHeight / 2));
+  };
+}
+
+async function viewMonth(y, m) {
+  document.body.dataset.page = 'cal';
+  const journals = await db.journals();
+  const byId = new Map(journals.map(j => [j.id, j]));
+  const jOf = (id) => byId.get(id) || journals[0];
+  const initials = weekInitials();
+  view().innerHTML = `
+    <div class="pbar"><button class="round" data-act="back" aria-label="Back to the year">${icon('back')}</button></div>
+    <section class="cal-head"></section>
+    <div class="mbody" data-hswipe></div>
+    <section class="dpanel" aria-live="polite"></section>`;
+  const head = $('.cal-head'), body = $('.mbody'), panel = $('.dpanel');
+  let list = [], days = new Map();
+  const thisYear = new Date().getFullYear();
+  const mName = (yy, mm, o = { month: 'long' }) => fmt(new Date(yy, mm, 1).getTime(), o);
+
+  function cellHTML(d) {
+    const key = `${ymKey(y, m)}-${pad(d)}`, t = days.get(key), today = db.dayKey(Date.now());
+    let cls = 'mday', extra = '', label = fmt(parseDay(key), { weekday: 'long', day: 'numeric', month: 'long' });
+    if (t) {
+      const top = topJournal(t.j);
+      cls += ` has field j-${jOf(top).color}`;
+      const others = [...new Set([...t.j.keys()].filter(id => id !== top).map(id => jOf(id).color))].slice(0, 3);
+      const marks = others.map(c => `<b class="j-${c}"></b>`).join('') + (t.n > 1 ? `<span class="num">${t.n}</span>` : '');
+      if (marks) extra = `<span class="mk">${marks}</span>`;
+      label += ', ' + plural(t.n, 'entry', 'entries');
+    }
+    if (key === today) { cls += ' today'; label = 'Today, ' + label; }
+    else if (key > today) cls += ' later';
+    return `<button class="${cls}" data-day="${key}" aria-pressed="${key === cal.day}" aria-label="${h(label)}"><span class="n num">${d}</span>${extra}</button>`;
+  }
+  function panelHTML() {
+    if (!cal.day) return `<div class="empty">${WAVE}<h2>Nothing written in ${h(mName(y, m))}</h2><p>Tap a day to write about it.</p></div>`;
+    const es = list.filter(e => e.day === cal.day);
+    const write = `<button class="btn quiet inline dp-write" data-act="write">${icon('plus', 20)}${cal.day === db.dayKey(Date.now()) ? 'Write an entry' : 'Write on this day'}</button>`;
+    return `<div class="dp-head"><h2>${h(dayLabel(parseDay(cal.day)))}</h2>${es.length ? `<span class="num">${plural(es.length, 'entry', 'entries')}</span>` : ''}</div>
+      ${es.length ? `<div class="cards">${es.map(e => cardHTML(e, jOf(e.journalId))).join('')}</div>` : `<p class="dp-none">${cal.day === db.dayKey(Date.now()) ? 'Nothing written yet today.' : 'Nothing written on this day.'}</p>`}
+      ${write}`;
+  }
+  async function paint(dir = 0) {
+    list = await db.entriesBetween(new Date(y, m, 1).getTime(), new Date(y, m + 1, 1).getTime() - 1);
+    days = tally(list, e => e.day);
+    const key = ymKey(y, m), today = db.dayKey(Date.now());
+    cal.month = key;
+    backTarget = `#/cal/${y}`;
+    if (!cal.day?.startsWith(key + '-')) cal.day = today.startsWith(key + '-') ? today : (list[0]?.day || null);
+    const p = m ? [y, m - 1] : [y - 1, 11], n = m < 11 ? [y, m + 1] : [y + 1, 0];
+    head.innerHTML = `<div class="wd num">${y}</div><h1 class="big month">${h(mName(y, m))}</h1>
+      <div class="row"><p class="sum">${list.length ? `${plural(list.length, 'entry', 'entries')} on ${plural(days.size, 'day')}` : 'Nothing written yet'}</p>${stepBtns(mName(...p, { month: 'long', year: 'numeric' }), mName(...n, { month: 'long', year: 'numeric' }), n[0] > thisYear)}</div>`;
+    body.innerHTML = `<div class="wkrow" aria-hidden="true">${initials.map(w => `<span>${h(w)}</span>`).join('')}</div>
+      <div class="mgrid">${'<span></span>'.repeat(leadDays(y, m))}${Array.from({ length: daysIn(y, m) }, (_, i) => cellHTML(i + 1)).join('')}</div>`;
+    panel.innerHTML = panelHTML();
+    freshId = null;
+    if (dir && !reducedMotion()) {
+      for (const el of [head, body]) { el.classList.remove('from-l', 'from-r'); void el.offsetWidth; el.classList.add(dir > 0 ? 'from-r' : 'from-l'); }
+      panel.classList.remove('swap'); void panel.offsetWidth; panel.classList.add('swap');
+    }
+  }
+  async function step(d) {
+    const ny = d > 0 ? (m < 11 ? y : y + 1) : (m ? y : y - 1), nm = (m + d + 12) % 12;
+    if (ny > thisYear) return;
+    // the year page underneath follows when the month crosses into another year
+    if (ny !== y && OWN_HISTORY && /^#\/cal\/\d{4}$/.test(navStack[navStack.length - 2] || '')) navStack[navStack.length - 2] = `#/cal/${ny}`;
+    y = ny; m = nm;
+    swapHash(`#/cal/${ymKey(y, m)}`);
+    await paint(d);
+  }
+  await paint();
+
+  view().onclick = (ev) => {
+    const b = ev.target.closest('[data-act],[data-step],[data-day]'); if (!b) return;
+    if (b.dataset.act === 'back') return goBack();
+    if (b.dataset.act === 'write') return newEntry({ at: dayAt(cal.day) });
+    if (b.dataset.step) return step(+b.dataset.step);
+    if (b.dataset.day && b.dataset.day !== cal.day) {
+      cal.day = b.dataset.day;
+      $$('.mday', body).forEach(x => x.setAttribute('aria-pressed', x === b));
+      panel.innerHTML = panelHTML();
+      if (!reducedMotion()) { panel.classList.remove('swap'); void panel.offsetWidth; panel.classList.add('swap'); }
+    }
+  };
+  // swipe across the grid for the next or previous month
+  let sx = null, sy = 0;
+  body.addEventListener('touchstart', (ev) => { const t = ev.touches[0]; sx = ev.touches.length === 1 && t.clientX > 28 ? t.clientX : null; sy = t.clientY; }, { passive: true });
+  body.addEventListener('touchend', (ev) => {
+    if (sx === null) return;
+    const t = ev.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy;
+    sx = null;
+    if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.6) step(dx < 0 ? 1 : -1);
+  }, { passive: true });
+}
+
 // ------------------------------------------------------------------ ENTRY EDITOR
 // A new entry lives only in memory until something is written; leaving it empty discards it.
 const drafts = new Map();
-async function newEntry({ record = false } = {}) {
+async function newEntry({ record = false, at = Date.now() } = {}) {
   const journals = await db.journals();
   const jid = journals.some(j => j.id === settings.lastJournal) ? settings.lastJournal : journals[0].id;
-  const e = db.newEntry(jid);
+  const e = db.newEntry(jid, at);
   e.isNew = true;
   e.recordNow = record;
   drafts.set(e.id, e);
-  if (settings.autoLocation) locate(e);
+  // where you are now only belongs to an entry about now (one written for another day gets no place)
+  if (settings.autoLocation && Math.abs(Date.now() - at) < 3 * 3600e3) locate(e);
   nav(`#/e/${e.id}`);
 }
 // fill in place and weather for an entry (in the background; the editor updates if it's open)
@@ -863,6 +1061,7 @@ async function boot() {
   if (/^#\/e\//.test(location.hash) && !(await db.entry(location.hash.slice(4)))) { history.replaceState(null, '', '#/'); navStack[0] = lastHash = '#/'; }
   addEventListener('hashchange', onHashChange);
   await route();
+  land(false);
   // a cold start shows the launch screen for at least a moment, then dissolves it; resumes never see it
   const hold = 300 - performance.now();
   if (hold > 0 && !document.documentElement.classList.contains('no-splash')) await new Promise(r => setTimeout(r, hold));
