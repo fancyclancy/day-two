@@ -454,10 +454,10 @@ body[data-page="map"] #view { max-width: none; height: 100vh; height: 100dvh; pa
 .tlrow.is-today.j-ochre .tl-date .dd { box-shadow: 0 0 0 1.5px var(--on-j); }
 .tl-es { display: flex; align-items: stretch; overflow-x: auto; scrollbar-width: none; padding: 12px 52px 12px 0; overscroll-behavior-x: contain; }
 .tl-es::-webkit-scrollbar { display: none; }
-.tl-e { flex: none; display: flex; flex-direction: column; gap: 8px; width: 104px; padding: 2px 10px; border-left: 1px solid color-mix(in srgb, var(--on-j, var(--ink)) 32%, transparent); }
+.tl-e { flex: none; display: flex; flex-direction: column; gap: 8px; width: 136px; padding: 2px 10px; border-left: 1px solid color-mix(in srgb, var(--on-j, var(--ink)) 32%, transparent); }
 .tlrow.blank .tl-e { border-left-color: var(--rule); }
 .tl-e .t { font-size: 14px; line-height: 18px; font-weight: 600; }
-.tl-e .chip { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; padding: 5px 8px; border-radius: 8px; font-size: 13px; line-height: 17px; font-weight: 500; overflow-wrap: anywhere;
+.tl-e .chip { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; padding: 5px 8px; border-radius: 8px; font-size: 13px; line-height: 17px; font-weight: 500; overflow-wrap: break-word; hyphens: manual;
   background: color-mix(in srgb, var(--j, var(--paper-2)), var(--tint, var(--ink)) var(--tint-a, 0%)); transition: background-color .12s ease; }
 .tl-e:active .chip { background: color-mix(in srgb, var(--j, var(--paper-2)), var(--tint, var(--ink)) var(--tint-b, 10%)); }
 .tl-e .chip .dot { display: inline-block; width: 9px; height: 9px; margin-right: 5px; vertical-align: 0; box-shadow: 0 0 0 1.5px var(--on-j); }
