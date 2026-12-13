@@ -7,7 +7,7 @@ import { icon } from './icons.js';
 import { WAVE } from './motifs.js';
 import * as voice from './voice.js';
 import * as transcribe from './transcribe.js';
-import { createMap } from './map.js';
+import { createMap, warm as mapWarm } from './map.js';
 import * as photos from './photos.js';
 import * as backup from './backup.js';
 import * as lock from './lock.js';
@@ -783,8 +783,10 @@ async function viewMap(focusId) {
       if (!navigator.onLine) { showNote('The map needs a connection', 'Your entries are all here; the map itself is drawn from the internet. Try again when you are online.', true); return; }
       try {
         const here = hereCache()?.loc;
-        const start = focus ? { center: [focus.loc.lon, focus.loc.lat], zoom: 13 } : !located.length && here ? { center: [here.lon, here.lat], zoom: 10 } : {};
+        // start on the right view, so no tiles are fetched for a view that's thrown away a moment later
+        const start = focus ? { center: [focus.loc.lon, focus.loc.lat], zoom: 13 } : !located.length && here ? { center: [here.lon, here.lat], zoom: 10 } : { places: current() };
         mapApi = await createMap(mapEl, { dark: darkMQ.matches, ...start, onPlace: (pid) => openPlace(pid) });
+        mapFitted = !focus;
       } catch (err) {
         console.warn(err);
         mapEl.remove(); mapEl = null;
@@ -794,8 +796,8 @@ async function viewMap(focusId) {
     } else requestAnimationFrame(() => mapApi.resize());
     if (document.body.dataset.page !== 'map') return;   // left while the map was loading
 
+    // the pins go up with the style, without waiting for every tile underneath them
     const places = current();
-    await mapApi.ready;
     mapApi.setPlaces(places);
     if (focus) {
       const pid = placesFrom([focus], jOf)[0].pid;
@@ -1181,8 +1183,7 @@ function recordSheet(onSave) {
     return;
   }
   const rec = new voice.Recorder();
-  let over = false, raf = 0, lastPush = 0;
-  const levels = [];
+  let over = false, raf = 0;
   const s = sheet(`<h2 class="vh">Voice memo</h2>
     <div class="rec">
       <div class="rec-time num" aria-live="off">0:00</div>
@@ -1232,27 +1233,14 @@ function recordSheet(onSave) {
   };
   document.addEventListener('visibilitychange', onAway);
 
+  const wave = voice.liveWave(cv);
   const draw = (now) => {
     if (over) return;
     const t = rec.elapsed();
     timeEl.textContent = voice.clock(Math.floor(t));
     if (t >= voice.MAX_SECONDS) { finish(true); return; }
-    const lv = rec.level();
-    btn.style.setProperty('--lv', lv.toFixed(3));
-    if (now - lastPush > 70) { lastPush = now; if (rec.state === 'recording') levels.push(lv); if (levels.length > 400) levels.splice(0, 200); }
-    const dpr = devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
-    if (cv.width !== Math.round(W * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
-    const g = cv.getContext('2d');
-    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
-    g.strokeStyle = getComputedStyle(cv).color; g.lineWidth = 3; g.lineCap = 'round';
-    g.beginPath();
-    const n = Math.floor(W / 6);
-    for (let i = 0; i < n; i++) {
-      const v = levels[levels.length - n + i];
-      const x = i * 6 + 3, hh = v == null ? 1.5 : Math.max(1.5, v * (H - 6));
-      g.moveTo(x, H / 2 - hh / 2); g.lineTo(x, H / 2 + hh / 2);
-    }
-    g.globalAlpha = 1; g.stroke();
+    const env = wave.frame(now, rec.level(), rec.state === 'recording');
+    btn.style.setProperty('--lv', env.toFixed(3));
     raf = requestAnimationFrame(draw);
   };
 
@@ -1775,6 +1763,11 @@ async function boot() {
   await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
   document.body.classList.add('ready');
   setTimeout(() => $('#splash')?.remove(), 500);
+  // get the map library going in the quiet after start-up, so the map opens without a wait (a finger on
+  // the map button starts it at once if that comes sooner)
+  const warmMap = () => (window.requestIdleCallback || ((f) => setTimeout(f, 0)))(() => mapWarm(), { timeout: 3000 });
+  setTimeout(warmMap, 2500);
+  document.addEventListener('pointerdown', (ev) => { if (ev.target.closest?.('a[href^="#/map"]')) mapWarm(); }, true);
 
   // Today's greeting, date and header drift as the app sits open for hours: redraw on return
   let hiddenAt = 0;

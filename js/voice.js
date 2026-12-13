@@ -141,6 +141,59 @@ export function waveSVG(peaks, width) {
   return `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" aria-hidden="true"><path d="${d}"/></svg>`;
 }
 
+// ------------------------------------------------------------------ the recorder's live waveform
+// A ribbon of rounded bars that glides left at an even speed, the newest bar growing at the leading edge.
+// The level is smoothed like a meter's needle (quick to rise, slow to fall), and each bar keeps the
+// loudest moment of its slice, so syllables read as peaks rather than flicker. Ahead of the first bar the
+// track is a row of faint dots for the voice to fill; older bars fade out to the left (a mask in CSS).
+// frame(now, level, live) draws one frame and hands back the smoothed level, for the button's halo.
+export function liveWave(cv) {
+  const PITCH = 5, BAR = 2.5, SLICE = 80;   // px from bar to bar, bar width, ms of sound per bar (~62 px/s)
+  const bars = [];
+  let cur = 0, sum = 0, cnt = 0, sliceT = 0, env = 0, last = 0, n = 0, color = '', W = 0, H = 0;
+  const g = cv.getContext('2d');
+  // loud speech reaches about four fifths of the height, so the bars keep their shape and never flatten
+  const height = (v) => BAR + (H - BAR - 2) * Math.min(1, v * .86) ** 1.35;
+  function frame(now, level, live) {
+    const dt = last ? Math.min(64, now - last) : 16; last = now;
+    const target = live ? level : 0;
+    env += (target - env) * (1 - Math.exp(-dt / (target > env ? 20 : 70)));
+    if (live) {
+      // a bar is mostly its slice's loudest moment, tempered by its average, so the gaps between words show
+      cur = Math.max(cur, env); sum += env; cnt++;
+      sliceT += dt;
+      while (sliceT >= SLICE) { sliceT -= SLICE; bars.push(cur * .6 + (sum / cnt) * .4); cur = env; sum = env; cnt = 1; }
+      if (bars.length > 400) bars.splice(0, bars.length - 200);
+    }
+    draw();
+    return env;
+  }
+  function draw() {
+    const dpr = Math.min(devicePixelRatio || 1, 3), w = cv.clientWidth, h = cv.clientHeight;
+    if (!w || !h) return;
+    if (w !== W || h !== H || !color) { W = w; H = h; cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); color = ''; }
+    if (!color || ++n % 30 === 0) color = getComputedStyle(cv).color;   // follows a switch to dark mode
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, W, H);
+    g.strokeStyle = g.fillStyle = color; g.lineWidth = BAR; g.lineCap = 'round';
+    const mid = H / 2, frac = sliceT / SLICE, right = W - BAR;
+    const line = (x, v) => { const r = (height(v) - BAR) / 2 + .01; g.moveTo(x, mid - r); g.lineTo(x, mid + r); };
+    // the bar being filled slides in from the edge; the finished ones follow it at the same speed
+    g.beginPath();
+    let x = right - frac * PITCH;
+    line(x, cnt ? cur * .6 + (sum / cnt) * .4 : cur);
+    for (let i = bars.length - 1; i >= 0 && x > -PITCH; i--) { x -= PITCH; line(x, bars[i]); }
+    g.globalAlpha = 1; g.stroke();
+    // the empty track ahead, as faint dots
+    if (x > 0) {
+      g.beginPath();
+      for (x -= PITCH; x > -PITCH; x -= PITCH) { g.moveTo(x + BAR / 2, mid); g.arc(x, mid, BAR / 2, 0, Math.PI * 2); }
+      g.globalAlpha = .28; g.fill(); g.globalAlpha = 1;
+    }
+  }
+  return { frame };
+}
+
 // ------------------------------------------------------------------ one player for the whole app
 // The audio element is made before the tap (prepare), because iOS only lets play() start inside the tap.
 export const player = {
