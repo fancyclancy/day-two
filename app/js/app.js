@@ -1204,6 +1204,7 @@ function recordSheet(onSave) {
     if (over) return; over = true;
     cancelAnimationFrame(raf);
     document.removeEventListener('touchend', unlock, true); document.removeEventListener('click', unlock, true);
+    document.removeEventListener('visibilitychange', onAway);
     if (openSheet?.el === el) closeSheet();
     if (rec.state === 'idle') return;
     if (!keep) { rec.cancel(); return; }
@@ -1211,6 +1212,25 @@ function recordSheet(onSave) {
     try { await onSave(r); } catch (err) { console.error(err); }
   }
   rec.onInterrupt = () => finish(true);
+  const showState = (note) => {
+    const on = rec.state === 'recording';
+    el.classList.toggle('paused', !on); label.textContent = on ? 'Recording' : (note || 'Paused');
+    btn.setAttribute('aria-label', on ? 'Pause' : 'Resume');
+  };
+  // iOS gives a web app no microphone in the background or with the screen locked (the wake lock keeps
+  // auto-lock away, but the side button or a swipe home still does it). Pause on the way out, so the memo
+  // gets no stretch of silence, and wait on the way back with the memo intact: one tap carries on. If iOS
+  // took the microphone away altogether, the track's 'ended' has already saved what was recorded.
+  const onAway = () => {
+    if (over) return;
+    if (document.visibilityState === 'hidden') { if (rec.state === 'recording') { rec.pause(); rec.away = true; } return; }
+    rec.awake();
+    if (!rec.away) return;
+    rec.away = false;
+    if (!rec.live()) { finish(true); return; }
+    showState('Paused while you were away');
+  };
+  document.addEventListener('visibilitychange', onAway);
 
   const draw = (now) => {
     if (over) return;
@@ -1242,9 +1262,7 @@ function recordSheet(onSave) {
     if (r === 'done') finish(true);
     if (r === 'toggle') {
       if (rec.state === 'recording') rec.pause(); else rec.resume();
-      const rec_ = rec.state === 'recording';
-      el.classList.toggle('paused', !rec_); label.textContent = rec_ ? 'Recording' : 'Paused';
-      btn.setAttribute('aria-label', rec_ ? 'Pause' : 'Resume');
+      showState();
     }
     if (r === 'cancel') {
       if (rec.elapsed() < 3 || b.classList.contains('sure')) { finish(false); return; }

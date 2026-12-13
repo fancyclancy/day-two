@@ -21,6 +21,7 @@ export class Recorder {
     this.before = 0; this.since = performance.now(); this.state = 'recording';
     // iOS ends the microphone track when a call comes in or the app is put away: keep what was recorded
     this.stream.getAudioTracks()[0]?.addEventListener('ended', () => this.onInterrupt?.());
+    this.awake();
     // the level meter. iOS starts an AudioContext suspended until a tap; resume() is tried again on the
     // next touch (see unlock()), and the recording itself never depends on it
     try {
@@ -35,6 +36,19 @@ export class Recorder {
     } catch { this.an = null; }
   }
   unlock() { if (this.ctx?.state === 'suspended') this.ctx.resume().catch(() => {}); }
+  // Keep the screen on while the recorder is open: iOS gives a web app no microphone in the background or
+  // with the screen locked, so auto-lock would cut the memo short. iOS drops the lock whenever the app is
+  // put away, so it's asked for again on the way back (awake() is called then too).
+  async awake() {
+    if (this.state === 'stopped' || this.wake || !navigator.wakeLock || document.visibilityState !== 'visible') return;
+    try {
+      this.wake = await navigator.wakeLock.request('screen');
+      this.wake.addEventListener('release', () => { this.wake = null; }, { once: true });
+      if (this.state === 'stopped') this.wake.release().catch(() => {});
+    } catch { this.wake = null; }
+  }
+  // the microphone is still there to carry on with (false once iOS has taken it away)
+  live() { return this.stream?.getAudioTracks()[0]?.readyState === 'live'; }
   // loudness right now, 0..1 (speech sits around .3–.8)
   level() {
     if (!this.an || this.state !== 'recording') return 0;
@@ -44,7 +58,7 @@ export class Recorder {
   }
   elapsed() { return (this.before + (this.state === 'recording' ? performance.now() - this.since : 0)) / 1000; }
   pause() { if (this.state !== 'recording') return; this.rec.pause(); this.before += performance.now() - this.since; this.state = 'paused'; }
-  resume() { if (this.state !== 'paused') return; this.rec.resume(); this.since = performance.now(); this.state = 'recording'; this.unlock(); }
+  resume() { if (this.state !== 'paused') return; this.rec.resume(); this.since = performance.now(); this.state = 'recording'; this.unlock(); this.awake(); }
   // finish and hand back the recording
   stop() {
     return new Promise((resolve) => {
@@ -59,6 +73,7 @@ export class Recorder {
   cancel() { try { if (this.rec?.state !== 'inactive') this.rec.stop(); } catch {} this.release(); }
   release() {
     this.state = 'stopped';
+    this.wake?.release().catch(() => {}); this.wake = null;
     this.stream?.getTracks().forEach(t => t.stop());   // the orange microphone dot goes away
     this.ctx?.close().catch(() => {});
     this.ctx = this.an = null;
