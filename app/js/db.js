@@ -1,7 +1,8 @@
 // Day Two's storage: one IndexedDB database on this phone. Nothing here ever leaves the device.
 //   journals  {id, name, color, order, created}
 //   entries   {id, journalId, at (ms), day ('YYYY-MM-DD', local), title, text, tags[], media[],
-//              loc {lat, lon, place, area, country} | null, weather {temp, code, day} | null, created, updated}
+//              loc {lat, lon, place, area, country} | null, weather {temp, code, day} | null, created, updated,
+//              prompt {id, pack, text, by?, work?, where?, tr?, five?} | absent (the prompt it was written from, see prompts.js)}
 //              media[] holds the light part of each attachment, so lists never touch the heavy bytes:
 //                audio: {id, kind: 'audio', at, duration (s), peaks [0..1 ×96], transcript, tstate ('queued' | 'done' | 'error'), added}
 //                photo: {id, kind: 'photo', at, w, h, taken (ms from EXIF) | null, gps {lat, lon} | null}
@@ -43,7 +44,7 @@ export const dayKey = (ms) => { const d = new Date(ms); return `${d.getFullYear(
 // ---- journals (a handful, so they live in memory once read)
 let journalCache = null;
 export const JOURNAL_COLORS = ['teal', 'terracotta', 'lavender', 'ochre', 'oxblood', 'sage', 'pink', 'jade', 'slate', 'ink'];
-const SEED = [['Personal', 'teal'], ['Travel', 'terracotta'], ['Dreams', 'lavender']];
+const SEED = [['Personal', 'teal'], ['Travel', 'terracotta'], ['Dreams', 'lavender'], ['Gratitude', 'ochre']];
 
 export async function journals() {
   if (journalCache) return journalCache;
@@ -52,6 +53,15 @@ export async function journals() {
     const s = await store('journals', 'readwrite');
     all = SEED.map(([name, color], order) => ({ id: uid(), name, color, order, created: Date.now() }));
     await Promise.all(all.map(j => done(s.put(j))));
+    await setMeta('seeded', 2);
+  } else if ((await getMeta('seeded', 1)) < 2) {
+    // phase 8 brought a Gratitude journal: added once to journals made before it (deleting it later sticks)
+    if (!all.some(j => j.name.trim().toLowerCase() === 'gratitude')) {
+      const j = { id: uid(), name: 'Gratitude', color: 'ochre', order: Math.max(-1, ...all.map(x => x.order)) + 1, created: Date.now() };
+      await done((await store('journals', 'readwrite')).put(j));
+      all.push(j);
+    }
+    await setMeta('seeded', 2);
   }
   return journalCache = all.sort((a, b) => a.order - b.order);
 }

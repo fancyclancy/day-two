@@ -11,6 +11,7 @@ import { createMap, warm as mapWarm } from './map.js';
 import * as photos from './photos.js';
 import * as backup from './backup.js';
 import * as lock from './lock.js';
+import * as P from './prompts.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -38,7 +39,8 @@ function dayLabel(ms) {
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
 // ------------------------------------------------------------------ settings (small, kept beside the entries)
-const settings = { lastJournal: null, autoLocation: true };
+// packs: prompt packs switched on or off ({id: bool}, else the pack's default); packJournal: {packId: journalId}
+const settings = { lastJournal: null, autoLocation: true, packs: {}, packJournal: {} };
 async function loadSettings() { Object.assign(settings, await db.getMeta('settings', {})); }
 function saveSettings() { return db.setMeta('settings', { ...settings }); }
 
@@ -86,10 +88,12 @@ const routes = [
   [/^#\/cal\/(\d{4})-(\d{2})$/, (m) => +m[2] >= 1 && +m[2] <= 12 ? viewMonth(+m[1], +m[2] - 1) : nav(`#/cal/${m[1]}`)],
   [/^#\/search$/, () => viewSearch()],
   [/^#\/settings$/, () => viewSettings()],
+  [/^#\/prompts$/, () => viewPrompts()],
+  [/^#\/prompts\/(\w+)$/, (m) => viewPack(m[1])],
 ];
-// how deep a page sits: Today 0, year, map, search and settings 1, month 2, entry 3, an entry's place on
-// the map 4 (deeper slides in from the right)
-const depth = (hash) => /^#\/map\/./.test(hash) ? 4 : /^#\/(map|search|settings)/.test(hash) ? 1 : /^#\/e\//.test(hash) ? 3 : /^#\/cal\/\d{4}-\d{2}$/.test(hash) ? 2 : /^#\/cal/.test(hash) ? 1 : 0;
+// how deep a page sits: Today 0, year, map, search, settings and prompts 1, month and a prompt pack 2, entry 3,
+// an entry's place on the map 4 (deeper slides in from the right)
+const depth = (hash) => /^#\/map\/./.test(hash) ? 4 : /^#\/prompts\/./.test(hash) ? 2 : /^#\/(map|search|settings|prompts)/.test(hash) ? 1 : /^#\/e\//.test(hash) ? 3 : /^#\/cal\/\d{4}-\d{2}$/.test(hash) ? 2 : /^#\/cal/.test(hash) ? 1 : 0;
 const navStack = [location.hash || '#/'];
 const scrollMem = new Map();
 let lastHash = location.hash || '#/';
@@ -329,6 +333,7 @@ function weatherSide(here, perm) {
 // snippet: ready-made HTML for the excerpt line (search uses it to show the words that matched)
 function cardHTML(e, j, { snippet = null } = {}) {
   let title = e.title.trim(), body = e.text.trim();
+  if (!title && e.prompt) title = promptTitle(e.prompt);
   if (!title) { const lines = body.split('\n'); title = lines.shift().trim(); body = lines.join(' ').trim(); }
   const memos = (e.media || []).filter(m => m.kind === 'audio'), pics = (e.media || []).filter(m => m.kind === 'photo');
   if (!title && !body && memos.length) { title = memos.length > 1 ? `${memos.length} voice memos` : 'Voice memo'; body = memos.map(m => m.transcript).filter(Boolean).join(' '); }
@@ -404,7 +409,7 @@ let tlMonth = sessionStorage.getItem('daytwo.tl') || db.dayKey(Date.now()).slice
 const monthKey = (ms) => db.dayKey(ms).slice(0, 7);
 const shortMonth = (key) => { const [y, m] = key.split('-').map(Number); return fmt(new Date(y, m - 1, 1).getTime(), { month: 'short' }).replace('.', ''); };
 function chipTitle(e) {
-  const t = e.title.trim() || e.text.trim().split('\n')[0].trim();
+  const t = e.title.trim() || (e.prompt ? promptTitle(e.prompt) : '') || e.text.trim().split('\n')[0].trim();
   if (t) return t;
   const memos = e.media.filter(m => m.kind === 'audio'), pics = e.media.filter(m => m.kind === 'photo');
   return memos.length ? 'Voice memo' : pics.length ? (pics.length > 1 ? `${pics.length} photos` : 'Photo') : 'Untitled';
@@ -467,6 +472,7 @@ async function viewToday() {
         <div><div class="wd">${h(weekday(now))}</div><div class="dd">${new Date(now).getDate()}</div><div class="mm">${h(monthName(now))}</div></div>
         ${weatherSide(hereCache(), perm)}
       </section>
+      ${filter === 'today' ? await promptCardHTML(todays) : ''}
       ${await backupNudgeHTML(total)}
       <div class="cards">${cards}</div>
       ${filter === 'today' ? await onThisDayHTML(jOf) : ''}`;
@@ -512,6 +518,13 @@ async function viewToday() {
     const a = ev.target.closest('[data-act]');
     if (!a) return;
     if (a.dataset.act === 'new') newEntry();
+    if (a.dataset.act === 'tp-write') { const p = P.prompt(a.closest('.tp').dataset.p); if (p) writePrompt(p); }
+    if (a.dataset.act === 'tp-shuffle') {
+      const card = a.closest('.tp');
+      card.outerHTML = await promptCardHTML(todays, { shuffle: true });
+      const fresh = $('.tp'); if (fresh && !reducedMotion()) fresh.classList.add('swap');
+      $('.tp [data-act="tp-shuffle"]')?.focus({ preventScroll: true });
+    }
     if (a.dataset.act === 'backup') { settingsFocus = 'backup'; nav('#/settings'); }
     if (a.dataset.act === 'snooze') { await db.setMeta('backupSnooze', Date.now() + 7 * DAY); a.closest('.nudge')?.remove(); }
     if (a.dataset.act === 'here') {
@@ -832,10 +845,11 @@ async function viewMap(focusId) {
 // ------------------------------------------------------------------ ENTRY EDITOR
 // A new entry lives only in memory until something is written; leaving it empty discards it.
 const drafts = new Map();
-async function newEntry({ record = false, at = Date.now() } = {}) {
+async function newEntry({ record = false, at = Date.now(), journalId = null, prompt = null } = {}) {
   const journals = await db.journals();
-  const jid = journals.some(j => j.id === settings.lastJournal) ? settings.lastJournal : journals[0].id;
+  const jid = journals.some(j => j.id === journalId) ? journalId : journals.some(j => j.id === settings.lastJournal) ? settings.lastJournal : journals[0].id;
   const e = db.newEntry(jid, at);
+  if (prompt) e.prompt = prompt;
   e.isNew = true;
   e.recordNow = record;
   drafts.set(e.id, e);
@@ -887,6 +901,8 @@ async function viewEntry(id) {
   drafts.delete(id);
   editing = e;
   let j = await db.journal(e.journalId);
+  // a Gratitude prompt opens as Five good things: five numbered lines, kept in the text as "1. …" lines
+  let five = e.prompt?.five ? splitFive(e.text) : null;
   view().innerHTML = `
     <div class="ed-bar">
       <button class="round" data-act="back" aria-label="Back">${icon('back')}</button>
@@ -898,9 +914,11 @@ async function viewEntry(id) {
       <div class="ed-side">${sideHTML(e)}</div>
     </section>
     <textarea class="ed-title" rows="1" placeholder="Title" aria-label="Title" autocomplete="off" enterkeyhint="next">${h(e.title)}</textarea>
+    ${promptHTML(e.prompt)}
     <section class="photos" aria-label="Photos"></section>
     <section class="memos" aria-label="Voice memos">${e.media.filter(m => m.kind === 'audio').map(memoHTML).join('')}</section>
-    <textarea class="ed-text" placeholder="${startOfDay(e.at) === startOfDay() ? 'What happened today?' : 'What happened?'}" aria-label="Entry">${h(e.text)}</textarea>
+    ${five ? fiveHTML(five.items) : ''}
+    <textarea class="ed-text${five ? ' after-five' : ''}" placeholder="${h(textHint(e, !!five))}" aria-label="${five ? 'Anything else' : 'Entry'}">${h(five ? five.rest : e.text)}</textarea>
     <div class="ed-tags"></div>
     <p class="ed-foot"></p>
     <div class="ed-tools"><div class="in">
@@ -910,16 +928,18 @@ async function viewEntry(id) {
     </div></div>`;
   const title = $('.ed-title'), text = $('.ed-text'), done = $('[data-act="done"]'), foot = $('.ed-foot');
   const grow = (el = text) => { el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px'; };
+  const fiveIns = () => $$('.five-in');
+  const currentText = () => five ? joinFive(fiveIns().map(x => x.value), text.value) : text.value;
   const paintPhotos = () => { const ps = e.media.filter(m => m.kind === 'photo'), sec = $('.photos'); sec.dataset.n = Math.min(ps.length, 3); sec.innerHTML = photosHTML(ps); };
   const paintTags = () => { $('.ed-tags').innerHTML = (e.tags || []).map(t => `<button class="tagchip" data-act="tags">#${h(t)}</button>`).join(''); };
   paintPhotos(); paintTags();
   const footText = () => { foot.textContent = e.isNew ? 'Saved on this phone as you write.' : `Saved on this phone · edited ${fmt(e.updated, { day: 'numeric', month: 'short' })}, ${timeOf(e.updated)}`; };
-  grow(); grow(title); footText();
+  grow(); grow(title); fiveIns().forEach(grow); footText();
 
   let timer = null;
   const save = async () => {
     clearTimeout(timer); timer = null;
-    e.title = title.value; e.text = text.value;
+    e.title = title.value; e.text = currentText();
     if (db.isEmpty(e)) { if (!e.isNew) { await db.deleteEntry(e.id); e.isNew = true; } return; }
     const first = e.isNew;
     e.isNew = false;
@@ -931,9 +951,14 @@ async function viewEntry(id) {
   // the title wraps like the body but stays one paragraph: pasted line breaks become spaces
   title.addEventListener('input', () => { if (title.value.includes('\n')) title.value = title.value.replace(/\s*\n\s*/g, ' '); grow(title); later(); });
   text.addEventListener('input', () => { grow(); later(); });
-  title.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); text.focus(); } });
-  const typing = () => { const t = document.activeElement === title || document.activeElement === text; done.hidden = !t; document.body.classList.toggle('typing', t); };
-  [title, text].forEach(el => { el.addEventListener('focus', typing); el.addEventListener('blur', () => setTimeout(typing, 0)); });
+  title.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); (fiveIns()[0] || text).focus(); } });
+  // the five lines are one line each: Return moves on to the next, and from the fifth to the text below
+  fiveIns().forEach((el, i, all) => {
+    el.addEventListener('input', () => { if (el.value.includes('\n')) el.value = el.value.replace(/\s*\n\s*/g, ' '); grow(el); later(); });
+    el.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); (all[i + 1] || text).focus(); } });
+  });
+  const typing = () => { const a = document.activeElement, t = a === title || a === text || !!a?.matches?.('.five-in'); done.hidden = !t; document.body.classList.toggle('typing', t); };
+  [title, text, ...fiveIns()].forEach(el => { el.addEventListener('focus', typing); el.addEventListener('blur', () => setTimeout(typing, 0)); });
   const flush = () => { if (timer || document.visibilityState === 'hidden') save(); };
   document.addEventListener('visibilitychange', flush);
   addEventListener('pagehide', flush);
@@ -964,7 +989,16 @@ async function viewEntry(id) {
     });
     if (act === 'place') placeSheet(e);
     if (act === 'record') record();
-    if (act === 'tags') { document.activeElement?.blur?.(); tagSheet(e, async () => { paintTags(); if (!e.isNew || !db.isEmpty({ ...e, title: title.value, text: text.value })) await save(); }); }
+    if (act === 'tags') { document.activeElement?.blur?.(); tagSheet(e, async () => { paintTags(); if (!e.isNew || !db.isEmpty({ ...e, title: title.value, text: currentText() })) await save(); }); }
+    if (act === 'unprompt') {
+      // the prompt goes; anything written stays (five good things become plain numbered lines)
+      const cur = currentText();
+      e.prompt = null;
+      if (five) { five = null; $('.five')?.remove(); text.value = cur; text.classList.remove('after-five'); text.setAttribute('aria-label', 'Entry'); }
+      $('.ed-prompt')?.remove();
+      text.placeholder = textHint(e, false); grow();
+      if (!e.isNew) await save();
+    }
     if (act === 'photo') {
       const ps = e.media.filter(m => m.kind === 'photo');
       viewer(ps, ps.findIndex(p => p.id === a.dataset.p), async (p) => {
@@ -1032,7 +1066,7 @@ async function viewEntry(id) {
     for (const f of files) {
       let r;
       try { r = await photos.process(f); } catch (err) { console.warn(err); failed++; continue; }
-      const first = !e.media.length && !title.value.trim() && !text.value.trim();
+      const first = !e.media.length && !title.value.trim() && !currentText().trim();
       await photos.store(e.id, r);
       e.media.push(r.photo);
       if (first && r.photo.taken && Math.abs(Date.now() - r.photo.taken) > 3 * 3600e3) {
@@ -1113,7 +1147,7 @@ async function viewEntry(id) {
   // a brand-new entry opens ready to type (iOS only raises the keyboard inside the tap's own task, so
   // this works in a browser tab and on desktop; on the phone one tap on the page starts writing)
   if (e.recordNow) { e.recordNow = false; record(); }
-  else if (e.isNew) requestAnimationFrame(() => text.focus({ preventScroll: true }));
+  else if (e.isNew) requestAnimationFrame(() => (fiveIns()[0] || text).focus({ preventScroll: true }));
 
   cleanup = async () => {
     document.removeEventListener('visibilitychange', flush);
@@ -1124,6 +1158,145 @@ async function viewEntry(id) {
     voice.player.clear();
     await save();
     editing = null;
+  };
+}
+
+// ------------------------------------------------------------------ PROMPTS
+// One prompt a day on Today (prompts.js picks it), the editor's prompt line, Five good things, and the Prompts
+// pages (#/prompts, #/prompts/<pack>). An entry keeps a copy of its prompt in entry.prompt.
+const clip = (s, n) => s.length > n ? s.slice(0, n).replace(/[\s,;:]+\S*$/, '') + '…' : s;
+// what a card shows as its title when the entry has none of its own
+const promptTitle = (p) => p.by ? `“${clip(p.text, 80)}”` : p.text;
+const textHint = (e, five) => five ? 'Anything else?' : e.prompt?.by ? 'What do you think about this?' : e.prompt ? 'Write your answer' : startOfDay(e.at) === startOfDay() ? 'What happened today?' : 'What happened?';
+
+// the journal a pack writes into: the one chosen on its page, else the journal of its name, else the last used
+async function packJournal(pk) {
+  const journals = await db.journals();
+  const id = settings.packJournal?.[pk.id];
+  return journals.find(j => j.id === id)
+    || (pk.journal && journals.find(j => j.name.trim().toLowerCase() === pk.journal.toLowerCase()))
+    || journals.find(j => j.id === settings.lastJournal) || journals[0];
+}
+async function writePrompt(p, opts = {}) {
+  const j = await packJournal(P.pack(p.pack));
+  return newEntry({ ...opts, journalId: j.id, prompt: P.snapshot(p) });
+}
+// prompt id → the newest entry written from it
+async function answeredMap() {
+  const m = new Map();
+  for (const e of await db.allEntries()) if (e.prompt && !m.has(e.prompt.id)) m.set(e.prompt.id, e.id);
+  return m;
+}
+// today's prompt: picked once a day and kept (meta 'dayPrompt'), so it stays put after it's answered;
+// shuffle steps on to the next pack's pick
+async function dayPrompt({ shuffle = false } = {}) {
+  const day = db.dayKey(Date.now());
+  let kept = await db.getMeta('dayPrompt', null);
+  if (kept?.day !== day) kept = { day, skip: 0, id: null };
+  let p = !shuffle && kept.id ? P.prompt(kept.id) : null;
+  if (p && !P.isOn(P.pack(p.pack), settings.packs)) p = null;   // its pack was switched off since
+  if (p) return p;
+  const answered = new Set((await answeredMap()).keys());
+  let skip = kept.skip + (shuffle ? 1 : 0);
+  p = P.pickFor(day, { prefs: settings.packs, answered, skip });
+  if (shuffle && p && p.id === kept.id) p = P.pickFor(day, { prefs: settings.packs, answered, skip: ++skip });
+  await db.setMeta('dayPrompt', { day, skip, id: p?.id || null });
+  return p;
+}
+async function promptCardHTML(todays, opts) {
+  const p = await dayPrompt(opts);
+  if (!p) return '';
+  const written = todays.find(e => e.prompt?.id === p.id);
+  return `<section class="tp" data-p="${p.id}" aria-label="Today's prompt">
+    <div class="tp-head"><span>Today’s prompt</span><span class="tp-pack">${h(P.pack(p.pack).name)}</span></div>
+    ${p.by ? `<blockquote class="tp-q wisdom">${h(p.text)}</blockquote><p class="tp-by">${h(P.attribution(p))}</p>` : `<p class="tp-q">${h(p.text)}</p>`}
+    <div class="tp-acts">
+      ${written ? `<a class="pill sm" href="#/e/${written.id}">${icon('check', 16)}Written today</a>` : `<button class="pill solid" data-act="tp-write">${icon('plus', 18)}Write</button>`}
+      <button class="round outline" data-act="tp-shuffle" aria-label="Another prompt">${icon('shuffle', 18)}</button>
+      <a class="tp-all" href="#/prompts">All prompts</a>
+    </div></section>`;
+}
+// in the editor: a quiet line for a question, a larger quote with its source for Wisdom
+function promptHTML(p) {
+  if (!p) return '';
+  const body = p.by
+    ? `<blockquote>${h(p.text)}</blockquote><figcaption>${h(P.attribution(p))}</figcaption>`
+    : `<span class="lbl">${h(P.pack(p.pack)?.name || 'Prompt')}</span><p class="q">${h(p.text)}</p>`;
+  return `<figure class="ed-prompt${p.by ? ' wisdom' : ''}">${body}<button class="x" data-act="unprompt" aria-label="Remove prompt">${icon('close', 16)}</button></figure>`;
+}
+const FIVE = 5;
+function fiveHTML(items) {
+  return `<ol class="five" aria-label="Five good things">${items.map((t, i) => `<li><span class="n num" aria-hidden="true">${i + 1}</span><textarea class="five-in" rows="1" aria-label="Good thing ${i + 1}" enterkeyhint="next" autocomplete="off">${h(t)}</textarea></li>`).join('')}</ol>`;
+}
+// "1. …" lines at the top of the text are the five; whatever follows a blank line is the rest
+function splitFive(text) {
+  const lines = String(text || '').split('\n'), items = [];
+  while (items.length < FIVE && lines.length) {
+    const m = lines[0].match(/^(\d)\.\s?(.*)$/);
+    if (!m || +m[1] !== items.length + 1) break;
+    items.push(m[2]); lines.shift();
+  }
+  if (items.length && lines[0] === '') lines.shift();
+  while (items.length < FIVE) items.push('');
+  return { items, rest: lines.join('\n') };
+}
+function joinFive(items, rest) {
+  let last = -1; items.forEach((t, i) => { if (t.trim()) last = i; });
+  const head = items.slice(0, last + 1).map((t, i) => `${i + 1}.${t.trim() ? ' ' + t.trim() : ''}`).join('\n');
+  const tail = rest.replace(/^\n+/, '');
+  return head && tail.trim() ? `${head}\n\n${tail}` : head || tail;
+}
+
+async function viewPrompts() {
+  document.body.dataset.page = 'prompts';
+  backTarget = '#/';
+  const answered = await answeredMap();
+  const tiles = await Promise.all(P.PACKS.map(async (pk) => {
+    const j = await packJournal(pk), all = P.inPack(pk.id), n = all.filter(p => answered.has(p.id)).length, on = P.isOn(pk, settings.packs);
+    return `<a class="ptile ${on ? `field j-${j.color}` : 'off'}" href="#/prompts/${pk.id}">
+      <span class="pt-name">${h(pk.name)}</span><span class="pt-blurb">${h(pk.blurb)}</span>
+      <span class="pt-foot"><span class="num">${n} of ${all.length}</span>${on ? '' : '<span class="pt-off">Off</span>'}</span></a>`;
+  }));
+  view().innerHTML = `
+    <div class="pbar"><button class="round" data-act="back" aria-label="Back">${icon('back')}</button></div>
+    <section class="cal-head set-head"><div class="wd">Day Two</div><h1 class="big month">Prompts</h1>
+      <p class="sum">Today shows one a day, taking turns between the packs that are on. A pack’s colour is the journal it writes in.</p></section>
+    <div class="ptiles">${tiles.join('')}</div>`;
+  view().onclick = (ev) => { if (ev.target.closest('[data-act="back"]')) goBack(); };
+}
+async function viewPack(id) {
+  const pk = P.pack(id);
+  if (!pk) return nav('#/prompts');
+  document.body.dataset.page = 'prompts';
+  backTarget = '#/prompts';
+  const [answered, j] = await Promise.all([answeredMap(), packJournal(pk)]);
+  const all = P.inPack(id), on = P.isOn(pk, settings.packs), n = all.filter(p => answered.has(p.id)).length;
+  const rows = all.map(p => {
+    const done = answered.get(p.id);
+    return `<li><button class="prow${done ? ' done' : ''}" data-p="${p.id}"${done ? ` data-e="${done}"` : ''}>
+      <span class="pr-t">${p.by ? `<span class="pr-q">${h(p.text)}</span><span class="pr-by">${h(P.attribution(p))}</span>` : h(p.text)}</span>
+      ${done ? `<span class="pr-tick" role="img" aria-label="Written">${icon('check', 18)}</span>` : ''}</button></li>`;
+  }).join('');
+  view().innerHTML = `
+    <div class="pbar"><button class="round" data-act="back" aria-label="Back to prompts">${icon('back')}</button></div>
+    <section class="cal-head set-head"><div class="wd">Prompts</div><h1 class="big month pk-title">${h(pk.name)}</h1><p class="sum">${h(pk.blurb)}</p></section>
+    <div class="opts pk-set">
+      <label class="toggle-row"><span>In today’s prompt</span><input class="switch" type="checkbox" data-sw="on"${on ? ' checked' : ''}></label>
+      <button class="opt j-${j.color}" data-act="pk-journal"><span class="dot"></span>Writes in<span class="meta">${h(j.name)}</span></button>
+    </div>
+    <p class="note num">${n} of ${all.length} written. Tap a prompt to write from it; a tick opens what you wrote.</p>
+    <ul class="opts prows">${rows}</ul>`;
+  const repaint = () => transition('none', async () => { const y = scrollY; await viewPack(id); scrollTo(0, y); });
+  view().onchange = (ev) => {
+    if (ev.target.dataset.sw !== 'on') return;
+    settings.packs = { ...settings.packs, [id]: ev.target.checked }; saveSettings();
+  };
+  view().onclick = (ev) => {
+    const b = ev.target.closest('[data-act],[data-p]'); if (!b) return;
+    if (b.dataset.act === 'back') return goBack();
+    if (b.dataset.act === 'pk-journal') return pickJournal({ journalId: j.id }, (nj) => { settings.packJournal = { ...settings.packJournal, [id]: nj.id }; saveSettings(); repaint(); });
+    if (b.dataset.e) return nav(`#/e/${b.dataset.e}`);
+    const p = P.prompt(b.dataset.p); if (p) writePrompt(p);
   };
 }
 
@@ -1485,7 +1658,7 @@ async function viewSearch() {
   const [all, journals] = await Promise.all([db.allEntries(), db.journals()]);
   const byId = new Map(journals.map(j => [j.id, j]));
   const jOf = (id) => byId.get(id) || journals[0];
-  const docs = all.map(e => ({ e, hay: fold([e.title, e.text, ...e.media.map(m => m.transcript || ''), geo.placeLine(e.loc), e.loc?.country, ...(e.tags || []), jOf(e.journalId).name].join('\n')) }));
+  const docs = all.map(e => ({ e, hay: fold([e.title, e.text, e.prompt?.text, e.prompt?.by, ...e.media.map(m => m.transcript || ''), geo.placeLine(e.loc), e.loc?.country, ...(e.tags || []), jOf(e.journalId).name].join('\n')) }));
   const tags = await allTags(all);
   view().innerHTML = `
     <div class="pbar sbar"><button class="round" data-act="back" aria-label="Back">${icon('back')}</button>
@@ -1559,6 +1732,10 @@ async function viewSettings() {
         <button class="opt" data-s="passcode">Change passcode</button>
         <button class="opt" data-s="lock-now">${icon('lock')}Lock now</button>` : ''}</div>
       <p class="note">${lk ? 'Day Two locks when you open it, and again after it has been in the background for the time above.' : 'Keeps people who pick up your phone out of your journal.'} The lock is a gate, not encryption: if you forget the passcode and Face ID is off, the journal stays locked, so keep a backup.</p></section>
+
+    <section class="sgroup" aria-labelledby="sg-pr"><h2 id="sg-pr">Prompts</h2>
+      <ul class="opts"><li><a class="opt" href="#/prompts">${icon('quote')}Prompt packs<span class="meta">${P.PACKS.filter(pk => P.isOn(pk, settings.packs)).length} of ${P.PACKS.length} on</span></a></li></ul>
+      <p class="note">Today shows one prompt a day from the packs that are on. Gratitude prompts open as five good things.</p></section>
 
     <section class="sgroup" aria-labelledby="sg-p"><h2 id="sg-p">Place and weather</h2>
       <div class="opts">${sw('loc', settings.autoLocation, 'Add place to new entries')}</div>

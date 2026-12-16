@@ -3,3 +3,6 @@ __pycache__/
 .claude/
 # reference images by other people: kept locally, not published
 design/inspiration/
+
+# public-domain source texts for the Wisdom pack: downloaded by pipeline/wisdom/fetch.sh
+pipeline/wisdom/src/

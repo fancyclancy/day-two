@@ -73,3 +73,63 @@ Quick capture: press and hold **+** to start a voice memo straight away.
 7. **Polish** with Impeccable + taste: motion, transitions, accessibility (contrast check), then publish. **Pass done 2026-12-12**: contrast checked for every journal colour (chips and search highlights now ≥6.8:1), Impeccable detector clean apart from the chosen typeface, dark mode checked. Not yet published; real-iPhone testing (photos from the camera roll, Face ID, share sheet) still to do.
 
 Each milestone is previewed on localhost, then published to GitHub Pages for testing on the phone (ask before publishing).
+
+## Phase 8: Prompts and reminders (planned 2026-12-16)
+
+Day One's version of this has three parts, and Day Two copies all three: a **daily prompt** on the home screen, a **prompt library** in packs (Gratitude, Reflection…), and **reminders**, each with a time, days of the week, a journal and an optional prompt. Tapping a reminder opens a new entry in that journal with the prompt already at the top. The headline reminder is a **daily Gratitude notification**.
+
+### The catch: iPhone web apps can't schedule their own notifications
+
+A Home Screen web app on iOS 16.4 or later can **receive Web Push** (Push API + Notification API, permission asked inside a tap). It **can't set a local alarm** for 9 pm: Safari has no Notification Triggers and no Periodic Background Sync. So a daily reminder needs a small server that sends the push at the right time. Options:
+
+| Option | Cost | Timing | Notes |
+|---|---|---|---|
+| **Cloudflare Worker + Cron Trigger** (recommended) | Free tier | Within ~5 min | Owner makes a free Cloudflare account and runs `npx wrangler login` once; Claude does the rest from the terminal. Code lives in `day-two/push/` in the public repo; the VAPID private key is a Worker secret, never in git. |
+| GitHub Actions cron | Free, no new account | Often 10–60 min late, sometimes skipped | Not good enough for "every night at 9". |
+| iOS Shortcuts automation | Free, no server | Exact | Not a real push: a Shortcut at 9 pm shows a notification or opens Day Two. A fine stopgap, no prompt text in it. |
+
+### What the server knows (privacy)
+
+Entries still never leave the phone. The Worker stores only: the push address Apple gave the phone (`web.push.apple.com/…`), the reminder schedules (time, days, timezone, journal id, prompt pack) and a random device key that guards the API. The prompt text in a notification comes from the public prompt list, not from anything written. Optional "skip if I've already written": the phone tells the server "done today for reminder X", which reveals that you wrote that day, never what.
+
+### Prompts (no server needed, can ship first)
+
+- `app/js/prompts.js`: original prompts written for Day Two, in packs: **Gratitude** (~60), **Wisdom** (quotes, below), **Reflection**, **Day in review**, **Memories** (pairs with On This Day), **Dreams** (for the Dreams journal), **Travel**. Each prompt has a stable id (`g-012`).
+- **Today's prompt** card on Today, under the date block, in the same paper-card style as On This Day: the prompt in large type, **Write** and a shuffle button. The prompt of the day is picked from the packs that are on, skipping ones already answered, chosen by date, so the card and that day's notification match.
+- **In the editor**, a prompt sits above the text as a quiet quote line (stored `entry.prompt = {id, text}`); it can be removed. Search covers it; the Markdown export writes it as a `>` blockquote.
+- **Prompts page** (`#/prompts`, from the card and Settings): packs as journal-coloured tiles, each prompt listed, answered ones ticked and linked to their entry; packs can be turned on or off.
+- **Gratitude journal**: a new seeded journal, "Gratitude", in ochre (the sun colour), added to existing installs on upgrade and renameable like any journal. Gratitude entries open as **Five good things**: the prompt, then five numbered lines to fill in.
+
+### Reminders
+
+- **Settings › Reminders**: a list with a switch on each. Starts with one: *Gratitude, every day, 9:00 pm*. **Add reminder**: time, days (M T W T F S S pills), journal, prompt pack or none.
+- **Turning the first one on** (inside the tap, as iOS requires): `Notification.requestPermission()` → `pushManager.subscribe()` with the VAPID public key → send the subscription, schedules and timezone to the Worker. In a Safari tab (not installed) the sheet explains that reminders need Add to Home Screen. If permission is denied, it says where to turn it back on in iOS Settings.
+- **The notification:** title = reminder name ("Gratitude"), body = the day's prompt ("What made you smile today?"). iOS shows the Day Two icon.
+- **Service worker:** `push` shows the notification (every push must show one, or Safari drops the subscription) and sets the app badge to 1; `notificationclick` opens or focuses Day Two at `#/new?j=<journal>&p=<prompt>`, which starts the entry. Writing in that journal clears the badge.
+- **Worker** (`push/worker.js`, D1 database): `POST /subscribe`, `PUT /reminders`, `POST /done`, `DELETE /subscribe`; CORS only for `fancyclancy.github.io`. A cron every 5 minutes finds reminders due in that window in each phone's own timezone (so daylight saving is handled), sends VAPID-signed, encrypted pushes with Web Crypto (no npm packages), and deletes subscriptions Apple reports as gone (404/410). Changing a reminder in the app updates the Worker; if the phone is offline the change waits and is sent next time.
+- **Later, not v1:** an "On This Day" morning push, streaks.
+
+### Build order
+
+1. **Prompts**: library, Today card, editor prompt line, Prompts page, Gratitude journal + Five good things, Wisdom pack, Markdown export. Preview-testable, publishable on its own. **Built 2026-12-16** (see `CLAUDE.md`): 180 prompts of our own in six packs plus 101 checked Wisdom quotes. Dreams and Travel start off. Not yet published.
+2. **Push server**: Worker + D1 + cron + VAPID, deployed after the owner logs in to Cloudflare. Tested with `wrangler dev` and a test subscription.
+3. **Reminders in the app**: Settings UI, subscribe flow, service worker `push` / `notificationclick`, badge, `#/new` deep link. Bump `SHELL`.
+4. **Real iPhone test** (push can't be tested in the preview): publish (ask first), install, turn the reminder on, try a one-off "send a test now" button in Settings, then wait for the real 9 pm one.
+
+### Decisions (2026-12-16)
+
+| Topic | Decision |
+|---|---|
+| Push server | **Cloudflare Worker** + Cron Trigger + D1 (owner makes the account and logs in) |
+| Gratitude format | **Five good things**: the day's prompt, then five numbered lines |
+| Already written today | **Skip the reminder** (phone sends "done today"; server learns the day, not the words) |
+| Packs | Gratitude, **Wisdom** (quotes, below), Reflection, Day in review, Memories, Dreams, Travel |
+| Default reminder | Gratitude, every day, 9:00 pm (changeable) |
+
+### Wisdom pack: a quote, then what I think
+
+A quote from a contemplative or philosophical tradition (Buddhism, Zen, Hinduism, Taoism, Stoicism, mysticism, Sufism, Christian mystics, Transcendentalists and similar), its author and source, then a blank page under "What do you think about this?" In the editor the quote sits above the text as a larger quote block with the attribution under it. It can be a reminder's prompt pack too (e.g. a morning Wisdom reminder).
+
+- **Accuracy rule (like Oppslag's):** every quote is checked against its original text, and only quotes found there go in. Many lines online are misattributed (the "Buddha quotes" problem), so no quote from quote sites alone.
+- **Translations must be public domain** (the originals are, many modern translations aren't): e.g. Legge's *Tao Te Ching* and *Zhuangzi*, Müller's *Dhammapada*, Long's or Haines's Marcus Aurelius, Long's Epictetus, Seneca's letters (Gummere), Arnold's *Bhagavad Gita*, Emerson, Thoreau, Julian of Norwich, Meister Eckhart (Evans), Rumi (Nicholson). Each quote records author, work, passage and translator, shown in the attribution.
+- Aim for about 100, a sentence or two each.

@@ -646,6 +646,59 @@ html[data-nav="fade"]::view-transition-old(root) { animation: vt-hold .18s linea
 @keyframes vt-fade-in { from { opacity: 0; } }
 @keyframes vt-hold { to { opacity: 1; } }
 
+/* ---------------------------------------------------------------- prompts
+   Today's prompt is a paper card (no colour: it isn't in a journal yet). In the editor a question is a quiet
+   line, a Wisdom quote a larger block with its source. Pack tiles take the colour of the journal they write in. */
+.tp { margin-top: var(--s5); padding: 14px 16px 16px; border: 1px solid var(--rule); border-radius: 22px; }
+.tp-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s3); font-size: 13px; line-height: 18px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); }
+.tp-q { margin: 10px 0 0; font-size: 24px; line-height: 30px; font-weight: 500; letter-spacing: -.012em; text-wrap: pretty; }
+.tp-q.wisdom { font-size: 20px; line-height: 28px; font-weight: 400; letter-spacing: 0; }
+.tp-by { margin-top: 8px; font-size: 13px; line-height: 18px; color: var(--ink-2); }
+.tp-acts { display: flex; align-items: center; gap: var(--s2); margin-top: var(--s4); }
+.tp-acts .pill.solid { height: 40px; padding: 0 18px 0 14px; }
+.tp-acts .round.outline { width: 40px; height: 40px; border-color: var(--rule); }
+.tp-all { margin-left: auto; padding: 8px 2px; font-size: 15px; font-weight: 500; color: var(--ink-2); text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px; }
+.tp.swap { animation: tp-in .32s var(--ease) both; }
+@keyframes tp-in { from { opacity: 0; transform: translateY(6px); } }
+
+.ed-prompt { position: relative; margin: var(--s4) 0 0; padding: 0 40px 0 0; }
+.ed-prompt .lbl { display: block; font-size: 12px; line-height: 16px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); }
+.ed-prompt .q { margin-top: 4px; font-size: 20px; line-height: 27px; font-weight: 500; color: var(--ink-2); text-wrap: pretty; }
+.ed-prompt.wisdom { padding-left: 16px; border-left: 2px solid var(--rule); }
+.ed-prompt blockquote { margin: 0; font-size: 21px; line-height: 30px; text-wrap: pretty; }
+.ed-prompt figcaption { margin-top: 8px; font-size: 13px; line-height: 18px; color: var(--ink-2); }
+.ed-prompt .x { position: absolute; top: -6px; right: -6px; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; color: var(--ink-3); }
+.ed-prompt .x:active { background: var(--paper-2); }
+
+.five { list-style: none; margin: var(--s4) 0 0; padding: 0; border-top: 1px solid var(--rule); }
+.five li { display: grid; grid-template-columns: 30px minmax(0, 1fr); align-items: baseline; border-bottom: 1px solid var(--rule); }
+.five .n { font-size: 17px; font-weight: 600; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.five-in { display: block; width: 100%; border: 0; background: transparent; padding: 12px 0; resize: none; overflow: hidden; font-size: 18px; line-height: 26px; caret-color: var(--terracotta); }
+.five-in:focus-visible { outline: none; }
+.five li:focus-within .n { color: var(--ink); }
+.ed-text.after-five { margin-top: var(--s5); min-height: 20vh; }
+
+.ptiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: var(--s6); }
+.ptile { display: flex; flex-direction: column; min-height: 168px; padding: 16px 16px 14px; border-radius: 22px; transition: transform .09s ease, filter .12s ease; }
+.ptile:active { transform: scale(.98); filter: brightness(.96); }
+.ptile.off { border: 1px solid var(--rule); }
+.pt-name { font-size: 22px; line-height: 26px; font-weight: 600; letter-spacing: -.01em; }
+.pt-blurb { margin-top: 6px; font-size: 14px; line-height: 19px; }
+.ptile.off .pt-blurb { color: var(--ink-2); }
+.pt-foot { display: flex; justify-content: space-between; gap: var(--s2); margin-top: auto; padding-top: var(--s3); font-size: 14px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.pt-off { color: var(--ink-3); }
+.pk-title { white-space: normal !important; text-wrap: balance; }
+.pk-set { margin-top: var(--s5); }
+.pk-set > * { border-bottom: 1px solid var(--rule); }
+.pk-set .toggle-row { padding: 0 4px; }
+.prows { margin-top: var(--s4); }
+.prow { display: flex; align-items: flex-start; gap: var(--s3); width: 100%; min-height: 54px; padding: 14px 4px; text-align: left; font-size: 17px; line-height: 23px; }
+.prow:active { background: var(--paper-2); }
+.pr-t { flex: 1; min-width: 0; }
+.pr-q { display: block; }
+.pr-by { display: block; margin-top: 4px; font-size: 13px; line-height: 18px; color: var(--ink-3); }
+.pr-tick { flex: none; margin-top: 2px; color: var(--ink); }
+
 /* new cards spring in once, when they first appear after writing */
 .card.fresh { animation: card-in .5s var(--ease) both; }
 @keyframes card-in { from { transform: translateY(14px) scale(.98); opacity: 0; } }

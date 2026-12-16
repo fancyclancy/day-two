@@ -9,11 +9,11 @@ const LIB = 'daytwo-lib-v1';
 const ML = 'https://cdn.jsdelivr.net/npm/maplibre-gl@6.22.0/dist/';   // the map library (js/map.js); tiles stay on the network
 const LIB_URLS = ['https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/dist/transformers.min.js',
   ML + 'maplibre-gl.mjs', ML + 'maplibre-gl-worker.mjs', ML + 'maplibre-gl.css'];
-const SHELL = 'daytwo-shell-v8';
+const SHELL = 'daytwo-shell-v9';
 const SHELL_FILES = ['./', 'index.html', 'styles.css', 'day-two-v1.webmanifest',
   'js/app.js', 'js/db.js', 'js/geo.js', 'js/icons.js', 'js/motifs.js',
   'js/voice.js', 'js/transcribe.js', 'js/whisper-worker.js', 'js/map.js',
-  'js/photos.js', 'js/zip.js', 'js/backup.js', 'js/lock.js',
+  'js/photos.js', 'js/zip.js', 'js/backup.js', 'js/lock.js', 'js/prompts.js', 'js/wisdom.js',
   'icons/dt3-180.png', 'icons/dt3-192.png', 'icons/dt3-512.png', 'icons/dt3-logo.png',
   'fonts/instrument-sans.woff2'];
 
