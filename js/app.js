@@ -12,6 +12,7 @@ import * as photos from './photos.js';
 import * as backup from './backup.js';
 import * as lock from './lock.js';
 import * as P from './prompts.js';
+import * as R from './reminders.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -90,6 +91,7 @@ const routes = [
   [/^#\/settings$/, () => viewSettings()],
   [/^#\/prompts$/, () => viewPrompts()],
   [/^#\/prompts\/(\w+)$/, (m) => viewPack(m[1])],
+  [/^#\/new\?/, () => { const link = location.hash; swapHash('#/'); viewToday(); openLink(link); }],
 ];
 // how deep a page sits: Today 0, year, map, search, settings and prompts 1, month and a prompt pack 2, entry 3,
 // an entry's place on the map 4 (deeper slides in from the right)
@@ -896,7 +898,7 @@ async function locate(e, { fresh = false } = {}) {
 }
 const stripTransient = (e) => { const { isNew, locating, locDenied, recordNow, fromPhoto, ...rest } = e; return rest; };
 // save without the editor's own flags, and carry the stored day and edit time back
-async function store(e, opts) { const s = await db.saveEntry(stripTransient(e), opts); e.updated = s.updated; e.day = s.day; return e; }
+async function store(e, opts) { const s = await db.saveEntry(stripTransient(e), opts); e.updated = s.updated; e.day = s.day; if (opts?.touch !== false) R.wrote(e); return e; }
 let editing = null;   // the entry open in the editor
 
 function sideHTML(e) {
@@ -1224,6 +1226,32 @@ async function dayPrompt({ shuffle = false } = {}) {
   await db.setMeta('dayPrompt', { day, skip, id: p?.id || null });
   return p;
 }
+// what reminders.js needs from here: the prompt a reminder shows on a day (today's card when it's from the
+// reminder's pack, so the notification and the card agree; else that pack's pick for the day) and its journal
+let answeredCache = null;
+async function reminderPrompt(r, day) {
+  const pk = r.pack && P.pack(r.pack); if (!pk) return null;
+  if (day === db.dayKey(Date.now())) {
+    const kept = await db.getMeta('dayPrompt', null), p = kept?.day === day && kept.id ? P.prompt(kept.id) : null;
+    if (p?.pack === pk.id) return p;
+  }
+  if (!answeredCache || Date.now() - answeredCache.at > 5000) answeredCache = { at: Date.now(), set: new Set((await answeredMap()).keys()) };
+  return P.pickFor(day, { prefs: Object.fromEntries(P.PACKS.map(x => [x.id, x.id === pk.id])), answered: answeredCache.set });
+}
+async function reminderJournal(r) {
+  const journals = await db.journals();
+  if (journals.some(j => j.id === r.journal)) return r.journal;
+  if (r.pack && P.pack(r.pack)) return (await packJournal(P.pack(r.pack))).id;
+  return (journals.find(j => j.id === settings.lastJournal) || journals[0]).id;
+}
+// a reminder's notification was tapped: '#/new?j=<journal>&p=<prompt>' starts that entry
+async function openLink(hash) {
+  const m = /^#\/new\?(.*)$/.exec(hash || ''); if (!m) return nav(hash || '#/');
+  const q = new URLSearchParams(m[1]), p = q.get('p') && P.prompt(q.get('p'));
+  if (editing?.isNew && editing.prompt?.id && editing.prompt.id === p?.id) return;   // tapped twice
+  await newEntry({ journalId: q.get('j'), prompt: p ? P.snapshot(p) : null });
+}
+
 async function promptCardHTML(todays, opts) {
   const p = await dayPrompt(opts);
   if (!p) return '';
@@ -1733,6 +1761,7 @@ async function viewSettings() {
   backTarget = '#/';
   const [journals, all, lk, faceOK, whisper, last, est] = await Promise.all([db.journals(), db.allEntries(), lock.config(), lock.canFaceID(),
     db.getMeta('whisper', null), db.getMeta('lastBackup', 0), navigator.storage?.estimate?.().catch(() => null)]);
+  const [rems, subd] = await Promise.all([R.list(), R.subscribed()]);
   const counts = new Map(); for (const e of all) counts.set(e.journalId, (counts.get(e.journalId) || 0) + 1);
   const memos = all.reduce((n, e) => n + e.media.filter(m => m.kind === 'audio').length, 0), pics = all.reduce((n, e) => n + e.media.filter(m => m.kind === 'photo').length, 0);
   const after = lock.AFTER.find(([ms]) => ms === (lk?.after ?? 5 * 60e3))?.[1] || '';
@@ -1758,6 +1787,13 @@ async function viewSettings() {
       <ul class="opts"><li><a class="opt" href="#/prompts">${icon('quote')}Prompt packs<span class="meta">${P.PACKS.filter(pk => P.isOn(pk, settings.packs)).length} of ${P.PACKS.length} on</span></a></li></ul>
       <p class="note">Today shows one prompt a day from the packs that are on. Gratitude prompts open as five good things.</p></section>
 
+    <section class="sgroup" aria-labelledby="sg-r"><h2 id="sg-r">Reminders</h2>
+      <div class="opts">${rems.map(r => `<div class="rem-row"><button class="opt" data-rem="${h(r.id)}">${icon('bell')}<span class="rem-t">${h(r.name)}<span class="rem-when num">${h(R.timeLabel(r.time))} · ${h(R.daysLabel(r.days))}</span></span></button>
+          <input class="switch" type="checkbox" data-rsw="${h(r.id)}" aria-label="${h(r.name)} reminder"${r.on && subd ? ' checked' : ''}></div>`).join('')}
+        <button class="opt" data-s="rem-add">${icon('plus')}Add reminder</button>
+        ${subd && rems.some(r => r.on) ? `<button class="opt" data-s="rem-test">Send a test notification</button>` : ''}</div>
+      <p class="note">${R.capability() === 'install' ? 'Reminders work once Day Two is on your Home Screen: in Safari, tap Share, then Add to Home Screen, and open it from there.' : 'A reminder opens a new entry with the day\u2019s prompt. A small server sends it at the time you choose; it knows the time and the prompt, never what you write.'}</p></section>
+
     <section class="sgroup" aria-labelledby="sg-p"><h2 id="sg-p">Place and weather</h2>
       <div class="opts">${sw('loc', settings.autoLocation, 'Add place to new entries')}</div>
       <p class="note">Only your coordinates are sent, to OpenStreetMap for the place name and Open-Meteo for the weather. Your writing stays on this phone.</p></section>
@@ -1779,7 +1815,7 @@ async function viewSettings() {
 
   const repaint = () => transition('none', async () => { const y = scrollY; await viewSettings(); scrollTo(0, y); });
   view().onclick = async (ev) => {
-    const b = ev.target.closest('[data-act],[data-s],[data-journal]'); if (!b || b.matches('input')) return;
+    const b = ev.target.closest('[data-act],[data-s],[data-journal],[data-rem]'); if (!b || b.matches('input')) return;
     if (b.dataset.act === 'back') return goBack();
     if (b.dataset.journal) return journalSheet(journals.find(j => j.id === b.dataset.journal), journals, counts, repaint);
     const s = b.dataset.s;
@@ -1788,6 +1824,14 @@ async function viewSettings() {
     if (s === 'passcode') passcodeSheet(repaint);
     if (s === 'lock-now') lock.lockNow();
     if (s === 'export') exportSheet(repaint);
+    if (b.dataset.rem) return reminderSheet(rems.find(r => r.id === b.dataset.rem), rems, subd, repaint);
+    if (s === 'rem-add') return reminderSheet(null, rems, subd, repaint);
+    if (s === 'rem-test') {
+      b.disabled = true;
+      try { await R.test(); toast('Sent. It should arrive in a few seconds'); }
+      catch (err) { toast(err.status === 429 ? 'Wait a moment, then try again' : 'The test didn\u2019t send. Try again later'); }
+      setTimeout(() => { b.disabled = false; }, 3000);
+    }
     if (s === 'drop-model') {
       if (!b.classList.contains('sure')) { b.classList.add('sure'); b.firstChild.nextSibling.textContent = 'Tap again to remove it'; return; }
       try { await caches.delete('transformers-cache'); } catch {}
@@ -1798,6 +1842,7 @@ async function viewSettings() {
   view().onchange = async (ev) => {
     const t = ev.target;
     if (t.dataset.s === 'import') { const f = t.files[0]; t.value = ''; if (f) importSheet(f, repaint); return; }
+    if (t.dataset.rsw) return reminderSwitch(t, rems, subd, repaint);
     const k = t.dataset.sw; if (!k) return;
     if (k === 'loc') { settings.autoLocation = t.checked; saveSettings(); }
     if (k === 'lock') {
@@ -1816,6 +1861,81 @@ async function viewSettings() {
     }
   };
   if (settingsFocus) { const f = settingsFocus; settingsFocus = null; landing = () => $('#' + f)?.scrollIntoView({ block: 'start' }); }
+}
+
+// ---- reminders (js/reminders.js)
+// Turning one on when this phone isn't subscribed yet asks for notifications: that has to start inside the
+// tap, so nothing is awaited before R.enable().
+function reminderSwitch(t, rems, subd, done) {
+  const r = rems.find(x => x.id === t.dataset.rsw); if (!r) return;
+  const on = t.checked;
+  if (on && !subd) {
+    const cap = R.capability();
+    if (cap !== 'ok') { t.checked = false; return pushHelpSheet(cap); }
+    const asking = R.enable();
+    t.disabled = true;
+    return asking.then(async () => {
+      await R.save(rems.map(x => x.id === r.id ? { ...x, on: true } : x));
+      toast(`${r.name}: ${R.timeLabel(r.time)}, ${R.daysLabel(r.days).toLowerCase()}`); done();
+    }, (err) => {
+      console.warn(err); t.checked = false; t.disabled = false;
+      if (err.code === 'denied') pushHelpSheet('denied');
+      else if (err.code !== 'default') toast('Reminders couldn\u2019t be turned on. Try again in a moment');
+    });
+  }
+  R.save(rems.map(x => x.id === r.id ? { ...x, on } : x)).then(done);
+}
+function pushHelpSheet(cap) {
+  const text = {
+    install: ['Add Day Two to your Home Screen', 'iPhone only sends notifications to apps on the Home Screen. In Safari, tap Share, then Add to Home Screen. Open Day Two from there and turn the reminder on.'],
+    denied: ['Notifications are off', 'Day Two isn\u2019t allowed to send notifications. Turn them on in the Settings app under Notifications › Day Two, then come back and try again.'],
+    unsupported: ['Reminders aren\u2019t available here', 'This browser can\u2019t receive notifications from Day Two.'],
+  }[cap];
+  const s = sheet(`<h2>${text[0]}</h2><p class="sub">${text[1]}</p><button class="btn" type="button" data-x="ok">OK</button>`);
+  $('[data-x="ok"]', s.el).addEventListener('click', () => closeSheet());
+}
+async function reminderSheet(r, rems, subd, done) {
+  const isNew = !r;
+  const journals = await db.journals();
+  r = r ? { ...r } : { id: 'r' + Date.now().toString(36), name: 'Write', time: '20:00', days: [0, 1, 2, 3, 4, 5, 6], journal: null, pack: null, on: true, skip: true };
+  const jid = await reminderJournal(r);
+  const order = [1, 2, 3, 4, 5, 6, 0];
+  const narrow = (d) => new Date(2026, 0, 4 + d).toLocaleString(undefined, { weekday: 'narrow' });
+  const full = (d) => new Date(2026, 0, 4 + d).toLocaleString(undefined, { weekday: 'long' });
+  const s = sheet(`<h2>${isNew ? 'New reminder' : h(r.name)}</h2><form class="form rem-form">
+    <input class="input" name="name" value="${h(r.name)}" aria-label="Name (the notification's title)" maxlength="40" autocomplete="off" required>
+    <label class="rem-field"><span>Time</span><input class="input" type="time" name="time" value="${h(r.time)}" required></label>
+    <div class="rem-days" role="group" aria-label="Days">${order.map(d => `<button type="button" class="pill" data-d="${d}" aria-pressed="${r.days.includes(d)}" aria-label="${full(d)}">${narrow(d)}</button>`).join('')}</div>
+    <label class="rem-field"><span>Journal</span><select class="input" name="journal">${journals.map(j => `<option value="${j.id}"${j.id === jid ? ' selected' : ''}>${h(j.name)}</option>`).join('')}</select></label>
+    <label class="rem-field"><span>Prompt</span><select class="input" name="pack"><option value="">None</option>${P.PACKS.map(pk => `<option value="${pk.id}"${pk.id === r.pack ? ' selected' : ''}>${h(pk.name)}</option>`).join('')}</select></label>
+    <label class="toggle-row"><span>Skip days I\u2019ve already written</span><input class="switch" type="checkbox" name="skip"${r.skip !== false ? ' checked' : ''}></label>
+    <button class="btn" type="submit">${isNew ? 'Add reminder' : 'Save'}</button>
+    ${isNew ? '' : `<button class="btn quiet danger-text" type="button" data-x="del">${icon('trash', 20)}Delete reminder</button>`}</form>`);
+  const form = $('form', s.el);
+  form.addEventListener('click', async (ev) => {
+    const d = ev.target.closest('[data-d]');
+    if (d) { const on = d.getAttribute('aria-pressed') !== 'true'; if (!on && $$('[data-d][aria-pressed="true"]', form).length === 1) return; d.setAttribute('aria-pressed', on); return; }
+    const x = ev.target.closest('[data-x="del"]'); if (!x) return;
+    if (!x.classList.contains('sure')) { x.classList.add('sure'); x.lastChild.textContent = 'Tap again to delete'; return; }
+    await R.save(rems.filter(y => y.id !== r.id)); closeSheet(); toast(`${r.name} deleted`); done();
+  });
+  form.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const name = form.name.value.trim(); if (!name || !form.time.value) return;
+    const next = { ...r, name, time: form.time.value.slice(0, 5), days: $$('[data-d][aria-pressed="true"]', form).map(b => +b.dataset.d),
+      journal: form.journal.value, pack: form.pack.value || null, skip: form.skip.checked };
+    const list = isNew ? [...rems, next] : rems.map(y => y.id === r.id ? next : y);
+    const off = list.map(y => y.id === next.id ? { ...y, on: false } : y);
+    // a new reminder starts on: on a phone not yet subscribed that asks for notifications, inside this tap
+    if (isNew && !subd) {
+      const cap = R.capability();
+      if (cap !== 'ok') { R.save(off).then(() => { closeSheet(); done(); pushHelpSheet(cap); }); return; }
+      R.enable().then(() => R.save(list), (err) => R.save(off).then(() => { if (err.code === 'denied') setTimeout(() => pushHelpSheet('denied'), 400); }))
+        .then(() => { closeSheet(); done(); });
+      return;
+    }
+    R.save(list).then(() => { closeSheet(); done(); });
+  });
 }
 
 function journalSheet(j, journals, counts, done) {
@@ -1952,9 +2072,19 @@ async function boot() {
   setTimeout(() => transcribe.pump(), 1500);
   // an entry link from an earlier session that was never written in: start on Today instead
   if (/^#\/e\//.test(location.hash) && !(await db.entry(location.hash.slice(4)))) { history.replaceState(null, '', '#/'); navStack[0] = lastHash = '#/'; }
+  // a reminder's notification opened the app at '#/new?…': start on Today and open the new entry over it
+  let startLink = null;
+  if (/^#\/new\?/.test(location.hash)) { startLink = location.hash; history.replaceState(null, '', '#/'); navStack[0] = lastHash = '#/'; }
   addEventListener('hashchange', onHashChange);
   await route();
   land(false);
+  if (startLink) openLink(startLink);
+  R.configure({ promptFor: reminderPrompt, journalFor: reminderJournal });
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('message', (ev) => { if (ev.data?.type === 'open') openLink(ev.data.url); });
+    navigator.serviceWorker.startMessages?.();
+  }
+  setTimeout(() => R.sync(), 2000);
   // a cold start shows the launch screen for at least a moment, then dissolves it; resumes never see it
   const hold = 300 - performance.now();
   if (hold > 0 && !document.documentElement.classList.contains('no-splash')) await new Promise(r => setTimeout(r, hold));
@@ -1970,6 +2100,7 @@ async function boot() {
   // Today's greeting, date and header drift as the app sits open for hours: redraw on return
   let hiddenAt = 0;
   document.addEventListener('visibilitychange', () => {
+    R.sync();   // on the way out (a prompt shuffled, a reminder answered) and back (a new day's prompts)
     if (document.visibilityState === 'hidden') hiddenAt = Date.now();
     else if (document.body.dataset.page === 'today' && Date.now() - hiddenAt > 60e3 && !openSheet) viewToday();
   });

@@ -9,11 +9,11 @@ const LIB = 'daytwo-lib-v1';
 const ML = 'https://cdn.jsdelivr.net/npm/maplibre-gl@6.22.0/dist/';   // the map library (js/map.js); tiles stay on the network
 const LIB_URLS = ['https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/dist/transformers.min.js',
   ML + 'maplibre-gl.mjs', ML + 'maplibre-gl-worker.mjs', ML + 'maplibre-gl.css'];
-const SHELL = 'daytwo-shell-v10';
+const SHELL = 'daytwo-shell-v11';
 const SHELL_FILES = ['./', 'index.html', 'styles.css', 'day-two-v1.webmanifest',
   'js/app.js', 'js/db.js', 'js/geo.js', 'js/icons.js', 'js/motifs.js',
   'js/voice.js', 'js/transcribe.js', 'js/whisper-worker.js', 'js/map.js',
-  'js/photos.js', 'js/zip.js', 'js/backup.js', 'js/lock.js', 'js/prompts.js', 'js/wisdom.js',
+  'js/photos.js', 'js/zip.js', 'js/backup.js', 'js/lock.js', 'js/prompts.js', 'js/wisdom.js', 'js/reminders.js',
   'icons/dt3-180.png', 'icons/dt3-192.png', 'icons/dt3-512.png', 'icons/dt3-logo.png',
   'fonts/instrument-sans.woff2'];
 
@@ -50,3 +50,26 @@ async function shellFirst(req) {
   try { const r = await fetch(req); if (r.ok && !new URL(req.url).pathname.includes('/icons/dt3-launch-')) c.put(req, r.clone()); return r; }
   catch { return Response.error(); }
 }
+
+// Reminders (js/reminders.js, sent by the push server in push/). Every push must show a notification, or
+// Safari stops delivering them. Tapping one opens Day Two on a new entry: an open app is told to start it,
+// otherwise the app starts at that address.
+self.addEventListener('push', (e) => {
+  let m = {};
+  try { m = e.data ? e.data.json() : {}; } catch { m = { body: e.data?.text() }; }
+  e.waitUntil(Promise.all([
+    self.registration.showNotification(m.title || 'Day Two', { body: m.body || '', tag: m.tag, icon: 'icons/dt3-192.png', data: { url: m.url || '#/' } }),
+    self.navigator.setAppBadge ? self.navigator.setAppBadge(1).catch(() => {}) : null,
+  ]));
+});
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const hash = String(e.notification.data?.url || '#/');
+  const url = new URL(hash.startsWith('#') ? hash : '#/', self.registration.scope).href;
+  e.waitUntil((async () => {
+    const open = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const c = open.find(w => w.url.startsWith(self.registration.scope));
+    if (c) { await c.focus().catch(() => {}); c.postMessage({ type: 'open', url: hash }); return; }
+    await self.clients.openWindow(url);
+  })());
+});
