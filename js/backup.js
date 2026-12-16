@@ -7,6 +7,7 @@
 import * as db from './db.js';
 import { zip, unzip } from './zip.js';
 import { placeLine, describe } from './geo.js';
+import { attribution } from './prompts.js';
 
 const EXT = { 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/aac': 'aac', 'audio/webm': 'webm', 'audio/ogg': 'ogg', 'image/jpeg': 'jpg', 'image/png': 'png' };
 const MIME = Object.fromEntries(Object.entries(EXT).map(([m, x]) => [x, m]));
@@ -22,7 +23,7 @@ const clock = (s) => { s = Math.round(s || 0); return `${Math.floor(s / 60)}:${p
 const yamlStr = (s) => /^[\w .,'()&-]*$/.test(s) && !/^\s|\s$/.test(s) ? s : JSON.stringify(s);
 
 export function titleOf(e) {
-  return e.title.trim() || e.text.trim().split('\n')[0].trim().slice(0, 80) ||
+  return e.title.trim() || (e.prompt && !e.prompt.by ? e.prompt.text.slice(0, 80) : '') || e.text.trim().split('\n')[0].trim().slice(0, 80) ||
     (e.media.some(m => m.kind === 'audio') ? 'Voice memo' : e.media.some(m => m.kind === 'photo') ? 'Photo' : 'Untitled');
 }
 function markdown(e, j, files) {
@@ -34,8 +35,11 @@ function markdown(e, j, files) {
   const w = describe(e.weather);
   if (w) fm.push(`weather: ${yamlStr(`${w.temp.replace('−', '-')} ${w.label}`.trim())}`);
   if (e.tags?.length) fm.push(`tags: [${e.tags.map(yamlStr).join(', ')}]`);
+  if (e.prompt) fm.push(`prompt: ${yamlStr(e.prompt.id)}`);
   let md = `---\n${fm.join('\n')}\n---\n\n`;
   if (e.title.trim()) md += `# ${e.title.trim()}\n\n`;
+  // the prompt it was written from, as a quote (a Wisdom quote with its source under it)
+  if (e.prompt) md += e.prompt.text.trim().split('\n').map(l => '> ' + l).join('\n') + (e.prompt.by ? `\n>\n> — ${attribution(e.prompt)}` : '') + '\n\n';
   for (const m of e.media) if (m.kind === 'photo' && files.has(m.id)) md += `![Photo](../../${files.get(m.id)})\n\n`;
   if (e.text.trim()) md += e.text.trim() + '\n\n';
   for (const m of e.media) {
