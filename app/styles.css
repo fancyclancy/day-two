@@ -430,40 +430,67 @@ body[data-page="map"] #view { max-width: none; height: 100vh; height: 100dvh; pa
 @media (prefers-color-scheme: dark) { .map-wrap .maplibregl-ctrl-attrib-button { filter: invert(1); } }
 
 /* ---------------------------------------------------------------- Timeline (Today's "All")
-   The reference's middle phone: a month switcher, then one row per day in the colour of the journal
-   written in most that day, its entries laid out by time with short chips. */
-.tl-switch { display: grid; grid-template-columns: 1fr 40px auto 40px 1fr; align-items: center; gap: 4px; margin-top: var(--s5); padding-bottom: var(--s4); border-bottom: 1px solid var(--rule); }
-.tl-switch .side { font-size: 17px; font-weight: 500; color: var(--ink-3); text-transform: uppercase; letter-spacing: .02em; }
-.tl-switch .side:first-child { text-align: right; }
-.tl-switch h2 { display: flex; flex-direction: column; align-items: center; min-width: 86px; font-size: 30px; line-height: 32px; font-weight: 600; text-transform: uppercase; letter-spacing: -.01em; }
-.tl-switch .yr { font-size: 13px; line-height: 16px; font-weight: 500; letter-spacing: 0; color: var(--ink-2); }
-.tl-switch .step { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; transition: background-color .12s ease, transform .09s ease; }
-.tl-switch .step:active { background: var(--paper-2); transform: scale(.92); }
-.tl-switch .step:disabled { opacity: .25; pointer-events: none; }
-.tl-rows { display: grid; gap: 10px; margin-top: var(--s5); }
-.tl-rows.from-r { animation: m-in-r .32s var(--ease) both; }
-.tl-rows.from-l { animation: m-in-l .32s var(--ease) both; }
-.tlrow { position: relative; display: grid; grid-template-columns: 74px minmax(0, 1fr); min-height: 112px; border-radius: 22px; overflow: hidden; }
-.tlrow.blank { border: 1px solid var(--rule); }
-.tl-date { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; padding: 12px 0 12px 16px; text-align: left; text-transform: uppercase; transition: background-color .12s ease; }
-.tl-date:active { background: color-mix(in srgb, currentColor 10%, transparent); }
-.tl-date .wd { font-size: 14px; line-height: 18px; font-weight: 600; letter-spacing: .02em; }
-.tl-date .dd { font-size: 38px; line-height: 38px; font-weight: 600; letter-spacing: -.03em; margin-left: -1px; }
-.tl-date .mm { font-size: 14px; line-height: 18px; font-weight: 500; letter-spacing: .02em; }
-.tlrow.is-today .tl-date .dd { display: inline-grid; place-items: center; width: 46px; height: 46px; margin: 1px 0 1px -5px; border-radius: 50%; background: var(--ochre); color: var(--dark-on); font-size: 30px; letter-spacing: -.02em; }
-.tlrow.is-today.j-ochre .tl-date .dd { box-shadow: 0 0 0 1.5px var(--on-j); }
-.tl-es { display: flex; align-items: stretch; overflow-x: auto; scrollbar-width: none; padding: 12px 52px 12px 0; overscroll-behavior-x: contain; }
-.tl-es::-webkit-scrollbar { display: none; }
-.tl-e { flex: none; display: flex; flex-direction: column; gap: 8px; width: 136px; padding: 2px 10px; border-left: 1px solid color-mix(in srgb, var(--on-j, var(--ink)) 32%, transparent); }
-.tlrow.blank .tl-e { border-left-color: var(--rule); }
-.tl-e .t { font-size: 14px; line-height: 18px; font-weight: 600; }
-.tl-e .chip { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; padding: 5px 8px; border-radius: 8px; font-size: 13px; line-height: 17px; font-weight: 500; overflow-wrap: break-word; hyphens: manual;
-  background: color-mix(in srgb, var(--j, var(--paper-2)), var(--tint, var(--ink)) var(--tint-a, 0%)); transition: background-color .12s ease; }
-.tl-e:active .chip { background: color-mix(in srgb, var(--j, var(--paper-2)), var(--tint, var(--ink)) var(--tint-b, 10%)); }
-.tl-e .chip .dot { display: inline-block; width: 9px; height: 9px; margin-right: 5px; vertical-align: 0; box-shadow: 0 0 0 1.5px var(--on-j); }
-.tl-none { align-self: center; padding-left: 12px; font-size: 15px; color: var(--ink-2); border-left: 1px solid var(--rule); }
-.tl-add { position: absolute; right: 10px; bottom: 10px; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; border: 1.5px solid currentColor; transition: transform .09s ease, background-color .12s ease; }
-.tl-add:active { transform: scale(.9); background: color-mix(in srgb, currentColor 14%, transparent); }
+   One long list like a card file (after Day One's List): a month heading that sticks while its month
+   scrolls under it, a row per entry with the date on the day's first row, and a handle on the right
+   edge for running through the months. Colour stays the journal's: the dot by its name, the memo tile. */
+.tl-cap { position: fixed; z-index: 4; top: 0; left: 0; right: 0; height: var(--safe-t); background: var(--paper); }
+.tl-list { margin-top: var(--s4); }
+.tl-mh {
+  position: sticky; top: var(--safe-t); z-index: 3; margin: 0 calc(-1 * var(--gutter)); padding: 8px var(--gutter);
+  background: var(--paper-2); font-size: 15px; line-height: 20px; font-weight: 600; letter-spacing: .005em;
+}
+.tl-r {
+  position: relative; display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: start; gap: 0 10px;
+  margin: 0 calc(-1 * var(--gutter)); padding: 12px var(--gutter) 12px calc(var(--gutter) - 4px);
+  transition: background-color .12s ease;
+}
+.tl-r:active { background: var(--paper-2); }
+/* hairlines between rows: across the row at a new day, from the text in for the same day's next entry */
+.tl-r::before { content: ''; position: absolute; top: 0; right: 0; left: calc(var(--gutter) + 50px); border-top: 1px solid var(--rule); }
+.tl-r.first::before { left: var(--gutter); }
+.tl-mh + .tl-r::before { content: none; }
+.tl-d { display: flex; flex-direction: column; align-items: center; padding-top: 2px; text-transform: uppercase; }
+.tl-d .wd { font-size: 11px; line-height: 14px; font-weight: 600; letter-spacing: .06em; color: var(--ink-2); }
+.tl-d .dd { font-size: 24px; line-height: 28px; font-weight: 600; letter-spacing: -.02em; }
+.tl-r.is-today .tl-d .dd { display: grid; place-items: center; width: 34px; height: 34px; margin-top: 1px; border-radius: 50%; background: var(--ochre); color: var(--dark-on); font-size: 19px; }
+.tl-b { display: flex; flex-direction: column; min-width: 0; }
+.tl-p { font-size: 12px; line-height: 16px; font-weight: 500; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3); margin-bottom: 3px;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: break-word; }
+.tl-t { font-size: 17px; line-height: 22px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tl-x { font-size: 15px; line-height: 20px; color: var(--ink-2); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.tl-meta { display: flex; align-items: center; gap: 0; margin-top: 4px; font-size: 13px; line-height: 18px; color: var(--ink-3); white-space: nowrap; min-width: 0; }
+.tl-meta > * { flex: none; }
+.tl-meta > * + *::before { content: '·'; margin: 0 6px; color: var(--ink-3); }
+.tl-meta .j { display: inline-flex; align-items: center; color: var(--ink-2); font-weight: 500; }
+.tl-meta .dot { width: 8px; height: 8px; margin-right: 5px; }
+.tl-meta .pl { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tl-pic, .tl-memo { position: relative; width: 64px; height: 64px; border-radius: 12px; overflow: hidden; flex: none; margin-top: 2px; }
+.tl-pic { background: var(--paper-2); }
+.tl-pic img { width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .2s ease; }
+.tl-pic img.in { opacity: 1; }
+.tl-pic b { position: absolute; right: 4px; bottom: 4px; min-width: 20px; padding: 0 5px; border-radius: 999px; background: rgba(20, 32, 30, .72); color: #FFF8EC; font-size: 12px; line-height: 18px; font-weight: 600; text-align: center; }
+.tl-memo { display: flex; flex-direction: column; justify-content: space-between; padding: 8px; }
+.tl-memo .ic { width: 20px; height: 20px; }
+.tl-memo .num { align-self: flex-end; font-size: 13px; line-height: 16px; font-weight: 600; }
+.tl-r.fresh { animation: tl-fresh 1.2s ease both; }
+@keyframes tl-fresh { from { background: var(--paper-2); } }
+
+/* the scrubber: a small handle on the right edge, and the month beside it while it's held */
+.tl-scrub { position: fixed; z-index: 5; right: 4px; top: calc(var(--safe-t) + 48px); bottom: calc(var(--safe-b) + 28px); width: 40px; pointer-events: none;
+  opacity: 0; transition: opacity .25s ease; }
+.tl-scrub.on { opacity: 1; }
+.tl-handle { position: absolute; top: 0; right: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  width: 30px; height: 52px; border-radius: 15px; background: var(--card); border: 1px solid var(--rule); color: var(--ink-2);
+  transform: translateY(var(--y, 0px)); pointer-events: none; touch-action: none; cursor: grab; transition: background-color .12s ease; }
+.tl-scrub.on .tl-handle { pointer-events: auto; }
+.tl-handle .ic:first-child { transform: rotate(180deg); }
+.tl-handle::after { content: ''; position: absolute; inset: -8px -4px -8px -14px; }   /* a bigger target than it looks */
+.tl-scrub.drag .tl-handle { background: var(--ink); color: var(--paper); border-color: var(--ink); cursor: grabbing; }
+.tl-bubble { position: absolute; right: 42px; top: 0; padding: 8px 14px; border-radius: 12px; background: var(--ink); color: var(--paper);
+  font-size: 17px; line-height: 22px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap;
+  opacity: 0; transform: translate(6px, calc(var(--y, 0px) + 7px)); transition: opacity .15s ease, transform .15s ease; pointer-events: none; }
+.tl-scrub.drag .tl-bubble { opacity: 1; transform: translate(0, calc(var(--y, 0px) + 7px)); transition: opacity .15s ease; }
 
 /* ---------------------------------------------------------------- On This Day, the backup reminder */
 .otd { margin-top: var(--s7); padding-top: var(--s5); border-top: 1px solid var(--rule); }

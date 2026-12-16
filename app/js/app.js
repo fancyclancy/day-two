@@ -405,54 +405,84 @@ async function backupNudgeHTML(total) {
 }
 
 // ---- the Timeline ("All")
-let tlMonth = sessionStorage.getItem('daytwo.tl') || db.dayKey(Date.now()).slice(0, 7);
-const monthKey = (ms) => db.dayKey(ms).slice(0, 7);
+// One long list, newest first, like a card file: a month heading that stays put while its month scrolls
+// under it, then a row per entry (the day's date on its first row, prompt, title, a line or two, time ·
+// journal · place, a photo or the memo's length on the right). A handle on the right edge appears while
+// the list moves; dragging it runs through the months, with the month showing beside it.
 const shortMonth = (key) => { const [y, m] = key.split('-').map(Number); return fmt(new Date(y, m - 1, 1).getTime(), { month: 'short' }).replace('.', ''); };
-function chipTitle(e) {
-  const t = e.title.trim() || (e.prompt ? promptTitle(e.prompt) : '') || e.text.trim().split('\n')[0].trim();
-  if (t) return t;
+const longMonth = (key) => { const [y, m] = key.split('-').map(Number); return fmt(new Date(y, m - 1, 1).getTime(), { month: 'long', year: 'numeric' }); };
+// what a row says: the prompt above, a title line, and what follows it
+function rowText(e) {
+  let title = e.title.trim(), body = e.text.trim();
+  const lead = e.prompt ? promptTitle(e.prompt) : '';
+  if (!title) { const lines = body.split('\n'); title = lines.shift().trim(); body = lines.join(' ').trim(); }
   const memos = e.media.filter(m => m.kind === 'audio'), pics = e.media.filter(m => m.kind === 'photo');
-  return memos.length ? 'Voice memo' : pics.length ? (pics.length > 1 ? `${pics.length} photos` : 'Photo') : 'Untitled';
+  if (!title && !body && memos.length) { title = memos.length > 1 ? `${memos.length} voice memos` : 'Voice memo'; body = memos.map(m => m.transcript).filter(Boolean).join(' '); }
+  if (!title && !body && pics.length) title = pics.length > 1 ? `${pics.length} photos` : 'Photo';
+  if (!title && lead) return { lead: '', title: lead, body: '' };
+  return { lead, title, body: body.replace(/\s+/g, ' ').slice(0, 200) };
+}
+function tlRowHTML(e, j, first, today) {
+  const t = rowText(e);
+  const memos = e.media.filter(m => m.kind === 'audio'), pics = e.media.filter(m => m.kind === 'photo');
+  const secs = memos.reduce((s, m) => s + (m.duration || 0), 0);
+  const side = pics.length ? `<span class="tl-pic"><img data-thumb="${pics[0].id}" alt="">${pics.length > 1 ? `<b class="num">${pics.length}</b>` : ''}</span>`
+    : memos.length ? `<span class="tl-memo field j-${j.color}">${icon('mic', 20)}<span class="num">${voice.clock(secs)}</span></span>` : '';
+  const place = geo.placeLine(e.loc);
+  const date = first ? `<span class="wd">${h(fmt(e.at, { weekday: 'short' }).replace('.', ''))}</span><span class="dd num">${String(new Date(e.at).getDate()).padStart(2, '0')}</span>` : '';
+  return `<a class="tl-r${first ? ' first' : ''}${today ? ' is-today' : ''}${e.id === freshId ? ' fresh' : ''}" href="#/e/${e.id}">
+    <span class="tl-d">${date}</span>
+    <span class="tl-b">${t.lead ? `<span class="tl-p">${h(t.lead)}</span>` : ''}<span class="tl-t">${t.title ? h(t.title) : '<span class="untitled">Untitled</span>'}</span>${t.body ? `<span class="tl-x">${h(t.body)}</span>` : ''}
+      <span class="tl-meta"><span class="num">${h(timeOf(e.at))}</span><span class="j j-${j.color}"><i class="dot"></i>${h(j.name)}</span>${place ? `<span class="pl">${h(place)}</span>` : ''}</span></span>
+    ${side}</a>`;
 }
 async function timelineHTML(jOf) {
-  // the arrows step to the next month that has something in it (this month is always there)
-  const nowKey = monthKey(Date.now());
-  const months = [...new Set([...(await db.entryDays()).map(d => d.slice(0, 7)), nowKey])].sort();
-  if (!months.includes(tlMonth)) tlMonth = months.filter(k => k <= tlMonth).pop() || months[0];
-  const at = months.indexOf(tlMonth), prev = months[at - 1], next = months[at + 1];
-  const [y, m] = tlMonth.split('-').map(Number);
-  const list = await db.entriesBetween(new Date(y, m - 1, 1).getTime(), new Date(y, m, 1).getTime() - 1);
-  let days = new Map();
-  for (const e of list) { if (!days.has(e.day)) days.set(e.day, []); days.get(e.day).push(e); }
-  const today = db.dayKey(Date.now());
-  if (today.startsWith(tlMonth) && !days.has(today)) days = new Map([[today, []], ...days]);
-  const yr = y === new Date().getFullYear() ? '' : `<span class="yr num">${y}</span>`;
-  const long = (k) => { const [yy, mm] = k.split('-').map(Number); return fmt(new Date(yy, mm - 1, 1).getTime(), { month: 'long', year: 'numeric' }); };
-  const side = (k) => !k ? '' : h(shortMonth(k)) + (k.slice(0, 4) !== tlMonth.slice(0, 4) ? ` <span class="num">’${k.slice(2, 4)}</span>` : '');
-  const sw = `<div class="tl-switch" role="group" aria-label="Month">
-    <span class="side">${side(prev)}</span>
-    <button class="step" data-tl="${prev || ''}" aria-label="${prev ? h(long(prev)) : 'No earlier entries'}"${prev ? '' : ' disabled'}>${icon('back', 18)}</button>
-    <h2 aria-live="polite"><span>${h(shortMonth(tlMonth))}</span>${yr}</h2>
-    <button class="step" data-tl="${next || ''}" aria-label="${next ? h(long(next)) : 'No later entries'}"${next ? '' : ' disabled'}>${icon('next', 18)}</button>
-    <span class="side">${side(next)}</span></div>`;
-  if (!days.size) return sw + `<div class="empty">${WAVE}<h2>Nothing written in ${h(fmt(new Date(y, m - 1, 1).getTime(), { month: 'long' }))}</h2><p>Step to another month, or write about a day from the calendar.</p></div>`;
-  const rows = [...days].map(([day, es]) => {
-    const t = parseDay(day);
-    const top = es.length ? jOf(topJournal(tally(es, () => 0).get(0).j)) : null;
-    const asc = [...es].sort((a, b) => a.at - b.at);
-    const items = asc.map(e => {
-      const jj = jOf(e.journalId), other = top && jj.id !== top.id;
-      return `<a class="tl-e" href="#/e/${e.id}"><span class="t num">${h(timeOf(e.at))}</span><span class="chip">${other ? `<i class="dot j-${jj.color}"></i>` : ''}${h(chipTitle(e).slice(0, 60))}</span></a>`;
-    }).join('');
-    const label = fmt(t, { weekday: 'long', day: 'numeric', month: 'long' });
-    return `<article class="tlrow ${top ? `field j-${top.color}` : 'blank'}${day === today ? ' is-today' : ''}">
-      <button class="tl-date" data-cal="${day}" aria-label="${h(label)} in the calendar">
-        <span class="wd">${h(fmt(t, { weekday: 'short' }).replace('.', ''))}</span><span class="dd num">${new Date(t).getDate()}</span><span class="mm">${h(shortMonth(day.slice(0, 7)))}</span></button>
-      <div class="tl-es">${items || '<p class="tl-none">Nothing written yet today</p>'}</div>
-      <button class="tl-add" data-write="${day}" aria-label="Write on ${h(label)}">${icon('plus', 18)}</button>
-    </article>`;
-  }).join('');
-  return sw + `<div class="tl-rows">${rows}</div>`;
+  const list = await db.allEntries(), today = db.dayKey(Date.now());
+  let out = '', month = null, day = null;
+  for (const e of list) {
+    const mk = e.day.slice(0, 7);
+    if (mk !== month) { out += `${month ? '</section>' : ''}<section class="tl-m" data-m="${mk}"><h2 class="tl-mh">${h(longMonth(mk))}</h2>`; month = mk; day = null; }
+    out += tlRowHTML(e, jOf(e.journalId), e.day !== day, e.day === today);
+    day = e.day;
+  }
+  return `<div class="tl-cap" aria-hidden="true"></div><div class="tl-list">${out}</section></div>
+    <div class="tl-scrub" aria-hidden="true"><span class="tl-bubble"></span><span class="tl-handle">${icon('down', 14)}${icon('down', 14)}</span></div>`;
+}
+// the handle on the right edge: shows while the list moves, and dragging it runs through the months
+let scrubHide = 0;
+function timelineScrub() {
+  const el = $('.tl-scrub'); if (!el) return;
+  const handle = $('.tl-handle', el), bubble = $('.tl-bubble', el);
+  let drag = null, tops = [];
+  const max = () => document.documentElement.scrollHeight - innerHeight;
+  const trackH = () => el.clientHeight - handle.offsetHeight;
+  const place = () => el.style.setProperty('--y', Math.round(Math.min(1, Math.max(0, scrollY / Math.max(1, max()))) * trackH()) + 'px');
+  const measure = () => { tops = $$('.tl-m').map(s => [s.getBoundingClientRect().top + scrollY, s.dataset.m]); };
+  const monthAt = (y) => { let m = tops[0]?.[1]; for (const [t, k] of tops) { if (t <= y + 2) m = k; else break; } return m; };
+  const label = () => { const m = monthAt(scrollY + ($('.tl-mh')?.offsetHeight || 0)); if (m) bubble.textContent = `${shortMonth(m)} ${m.slice(0, 4)}`; };
+  const onScroll = () => {
+    if (!el.isConnected) return removeEventListener('scroll', onScroll);
+    if (max() < innerHeight * 2) return;   // short lists need no handle
+    place(); el.classList.add('on');
+    clearTimeout(scrubHide);
+    if (!drag) scrubHide = setTimeout(() => el.classList.remove('on'), 1400);
+  };
+  addEventListener('scroll', onScroll, { passive: true });
+  handle.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault(); handle.setPointerCapture(ev.pointerId);
+    measure();
+    drag = { grab: ev.clientY - handle.getBoundingClientRect().top };
+    el.classList.add('on', 'drag'); clearTimeout(scrubHide); label();
+  });
+  handle.addEventListener('pointermove', (ev) => {
+    if (!drag) return;
+    const p = (ev.clientY - el.getBoundingClientRect().top - drag.grab) / Math.max(1, trackH());
+    scrollTo(0, Math.round(Math.min(1, Math.max(0, p)) * max()));
+    place(); label();
+  });
+  const end = () => { if (!drag) return; drag = null; el.classList.remove('drag'); onScroll(); };
+  handle.addEventListener('pointerup', end);
+  handle.addEventListener('pointercancel', end);
 }
 
 async function viewToday() {
@@ -490,6 +520,7 @@ async function viewToday() {
     </div>
     <div class="t-body">${body}</div>`;
   freshId = null;
+  timelineScrub();
   // press and hold + to start a voice memo straight away
   const plus = $('.filters [data-act="new"]');
   let holdTimer = 0, held = false;
@@ -501,16 +532,6 @@ async function viewToday() {
     if (held && ev.target.closest('.filters [data-act="new"]')) { held = false; return; }
     const f = ev.target.closest('[data-filter]');
     if (f) { filter = f.dataset.filter; sessionStorage.setItem('daytwo.filter', filter); await transition('fade', viewToday); return; }
-    const tl = ev.target.closest('[data-tl]');
-    if (tl) {
-      const later = tl.dataset.tl > tlMonth, idx = $$('.tl-switch .step').indexOf(tl);
-      tlMonth = tl.dataset.tl; sessionStorage.setItem('daytwo.tl', tlMonth);
-      const tb = $('.t-body');
-      tb.innerHTML = await timelineHTML(jOf);
-      if (!reducedMotion()) { const r = $('.tl-rows', tb) || $('.empty', tb); r?.classList.add(later ? 'from-r' : 'from-l'); }
-      $$('.tl-switch .step')[idx]?.focus({ preventScroll: true });
-      return;
-    }
     const w = ev.target.closest('[data-write]');
     if (w) return newEntry({ at: dayAt(w.dataset.write) });
     const c = ev.target.closest('[data-cal]');
