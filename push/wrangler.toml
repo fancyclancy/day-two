@@ -1,0 +1,19 @@
+name = "day-two-push"
+main = "src/worker.js"
+account_id = "0293184927024b4cd3a3596108876acf"
+compatibility_date = "2026-12-01"
+workers_dev = true
+preview_urls = false
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "day-two-push"
+database_id = "1108b2af-0b5e-49d5-b6e1-68fad14e1f62"
+
+[vars]
+ALLOWED_ORIGINS = "https://fancyclancy.github.io"
+VAPID_SUBJECT = "https://fancyclancy.github.io/day-two/"
+# VAPID_PRIVATE_JWK is a secret: `npx wrangler secret put VAPID_PRIVATE_JWK` (never in git)
