@@ -51,9 +51,9 @@ Keep `.dev.vars` safe (or the secret in Cloudflare): a new VAPID key means every
 
 ## Sync (phase 9)
 
-Encrypted journal copies for each person's devices: D1 `day-two-sync` (binding `SYNC`) and R2 `day-two-media` (binding `MEDIA`). The server never sees a passphrase or an encryption key, only ciphertext. Local test: `npx wrangler d1 execute day-two-sync --local --file sync-schema.sql`, `npm run dev`, then `node test/sync-e2e.mjs`.
+Encrypted journal copies for each person's devices: D1 `day-two-sync` (binding `SYNC`) and R2 `day-two-media` (binding `MEDIA`). The server never sees a passphrase or an encryption key, only ciphertext. Local test: `npx wrangler d1 execute day-two-sync --local --file sync-schema.sql`, `npm run dev`, then `node test/sync-e2e.mjs`. Against the live Worker: `SYNC_URL=https://day-two-push.fancyclancy.workers.dev node test/sync-e2e.mjs` (it deletes the accounts it makes).
 
-First deploy (after the owner switches on R2 in the Cloudflare dashboard):
+First deploy (done 2026-12-20, after the owner switched on R2 in the Cloudflare dashboard):
 
     npx wrangler r2 bucket create day-two-media
     npx wrangler d1 execute day-two-sync --remote --file sync-schema.sql

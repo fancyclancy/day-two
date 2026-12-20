@@ -134,7 +134,7 @@ A quote from a contemplative or philosophical tradition (Buddhism, Zen, Hinduism
 - **Translations must be public domain** (the originals are, many modern translations aren't): e.g. Legge's *Tao Te Ching* and *Zhuangzi*, Müller's *Dhammapada*, Long's or Haines's Marcus Aurelius, Long's Epictetus, Seneca's letters (Gummere), Arnold's *Bhagavad Gita*, Emerson, Thoreau, Julian of Norwich, Meister Eckhart (Evans), Rumi (Nicholson). Each quote records author, work, passage and translator, shown in the attribution.
 - Aim for about 100, a sentence or two each.
 
-## Phase 9: Sync between phone and laptop (planned 2026-12-18, built 2026-12-19)
+## Phase 9: Sync between phone and laptop (planned 2026-12-18, built 2026-12-19, live 2026-12-20)
 
 The goal: write on the iPhone or the laptop and see the same journal on both. The laptop opens the same address (`fancyclancy.github.io/day-two/`) in Safari or Chrome, and Safari can also add it to the Dock as a Mac app. Each device keeps its own full copy in IndexedDB, so both still work offline. Sync copies changes between them through Cloudflare.
 
@@ -181,7 +181,7 @@ All network code sits in `app/js/sync.js` behind a small storage layer (list cha
 
 ### Built 2026-12-19 (see `CLAUDE.md` › Sync)
 
-Changed from the plan above: instead of a sync code, **each person makes an account** (a name + their sync passphrase) and signs in with both on their other devices, so the owner's brother can use Day Two with his own account and his own journal. Making an account needs an **invite code** (Worker secret `SYNC_INVITE`) so strangers can't fill the storage; up to 10 people. No QR code (the name is easier). Tested against the local Worker with two browser origins as two devices: first upload, sign-in with journal joining, edits, deletes, a clash on both devices, photo deletion freeing space, prompt packs. Not yet deployed: **R2 isn't switched on** in the Cloudflare account (wrangler: "Please enable R2 through the Cloudflare Dashboard", code 10042). D1 `day-two-sync` is created (`cfa9f195-…`), schema not yet applied remotely.
+Changed from the plan above: instead of a sync code, **each person makes an account** (a name + their sync passphrase) and signs in with both on their other devices, so the owner's brother can use Day Two with his own account and journal. Making an account needs an **invite code** (Worker secret `SYNC_INVITE`) so strangers can't fill the storage; up to 10 people. No QR code (the name is easier). Tested against the local Worker with two browser origins as two devices: first upload, sign-in with journal joining, edits, deletes, a clash on both devices, photo deletion freeing space, prompt packs. **Live 2026-12-20:** owner switched on R2; bucket `day-two-media` created, schema applied to D1 `day-two-sync` (`cfa9f195-…`), `SYNC_INVITE` set as a Worker secret (same value as `.dev.vars`), Worker redeployed, `sync-e2e.mjs` passed against the live Worker (`SYNC_URL=https://day-two-push.fancyclancy.workers.dev`; it deletes its own test accounts), app published (shell v12).
 
 ### Build order
 
