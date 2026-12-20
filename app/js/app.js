@@ -119,6 +119,7 @@ async function route() {
     if (!m) continue;
     try { await fn(m); }
     catch (e) { console.error(e); view().innerHTML = `<div class="empty"><h2>Something went wrong</h2><p>${h(e.message)}</p></div>`; }
+    markRail();
     return;
   }
   nav('#/');
@@ -501,14 +502,16 @@ async function viewToday() {
   else {
     const list = filter === 'today' ? todays : await entriesFor(filter);
     const cards = !list.length ? emptyHTML(filter, total) : filter === 'today' ? list.map(e => cardHTML(e, jOf(e.journalId))).join('') : groupedCards(list, jOf, { count: true });
-    body = `<section class="dateblock" aria-label="Today">
+    // two halves: on a phone they run one under the other (display: contents); on a laptop the date,
+    // prompt and backup reminder stand in a column on the left, the entries on the right
+    body = `<div class="t-aside"><section class="dateblock" aria-label="Today">
         <div><div class="wd">${h(weekday(now))}</div><div class="dd">${new Date(now).getDate()}</div><div class="mm">${h(monthName(now))}</div></div>
         ${weatherSide(hereCache(), perm)}
       </section>
       ${filter === 'today' ? await promptCardHTML(todays) : ''}
-      ${await backupNudgeHTML(total)}
-      <div class="cards">${cards}</div>
-      ${filter === 'today' ? await onThisDayHTML(jOf) : ''}`;
+      ${await backupNudgeHTML(total)}</div>
+      <div class="t-main"><div class="cards">${cards}</div>
+      ${filter === 'today' ? await onThisDayHTML(jOf) : ''}</div>`;
   }
   view().innerHTML = `
     <header class="t-greet"><div><h1>${greeting()}</h1><p>${todays.length ? `${plural(todays.length, 'entry', 'entries')} today` : 'Nothing written yet today'}</p></div>
@@ -534,7 +537,7 @@ async function viewToday() {
   view().onclick = async (ev) => {
     if (held && ev.target.closest('.filters [data-act="new"]')) { held = false; return; }
     const f = ev.target.closest('[data-filter]');
-    if (f) { filter = f.dataset.filter; sessionStorage.setItem('daytwo.filter', filter); await transition('fade', viewToday); return; }
+    if (f) { filter = f.dataset.filter; sessionStorage.setItem('daytwo.filter', filter); await transition('fade', viewToday); markRail(); return; }
     const w = ev.target.closest('[data-write]');
     if (w) return newEntry({ at: dayAt(w.dataset.write) });
     const c = ev.target.closest('[data-cal]');
@@ -878,15 +881,34 @@ async function newEntry({ record = false, at = Date.now(), journalId = null, pro
   e.recordNow = record;
   drafts.set(e.id, e);
   // where you are now only belongs to an entry about now (one written for another day gets no place)
-  if (settings.autoLocation && Math.abs(Date.now() - at) < 3 * 3600e3) locate(e);
+  if (settings.autoLocation && Math.abs(Date.now() - at) < 3 * 3600e3) await autoLocate(e);
   nav(`#/e/${e.id}`);
+}
+// A Home Screen app on iOS gets no lasting location permission: every getCurrentPosition can bring up
+// iOS's "Allow location?" prompt again. So a new entry doesn't ask each time: it takes the last fix if it
+// is under an hour old, and iOS is asked on its own at most once an hour (a refusal waits a day).
+// Where permission really is granted (desktop, Android, or "Allow" in iOS Settings) nothing prompts, so
+// it always gets a fresh fix.
+const ASKED_KEY = 'daytwo.locAsked';
+async function autoLocate(e) {
+  if (await geo.permission() === 'granted') return void locate(e);
+  const now = Date.now(), c = hereCache();
+  if (c?.loc && now - c.at < 3600e3) { e.loc = c.loc; e.weather = c.weather; return; }
+  let asked = null; try { asked = JSON.parse(localStorage.getItem(ASKED_KEY) || 'null'); } catch {}
+  if (asked && now - asked.at < (asked.denied ? DAY : 3600e3)) return;
+  try { localStorage.setItem(ASKED_KEY, JSON.stringify({ at: now })); } catch {}
+  locate(e);
 }
 // fill in place and weather for an entry (in the background; the editor updates if it's open)
 async function locate(e, { fresh = false } = {}) {
   e.locating = true; paintSide(e);
   const r = await geo.here({ fresh });
   e.locating = false;
-  if (r === 'denied') { e.locDenied = true; paintSide(e); return; }
+  if (r === 'denied') {
+    e.locDenied = true; paintSide(e);
+    try { localStorage.setItem(ASKED_KEY, JSON.stringify({ at: Date.now(), denied: true })); } catch {}
+    return;
+  }
   if (e.fromPhoto) { paintSide(e); return; }   // a photo brought its own place meanwhile
   if (r.loc) {
     e.loc = r.loc;
@@ -2162,8 +2184,38 @@ async function importSheet(file, done) {
   });
 }
 
+// ------------------------------------------------------------------ the laptop sidebar
+// On a wide screen (styles.css, min-width 1024px) the views live in a sidebar on the left instead of
+// the round buttons in Today's header. It's drawn once; the page in view is marked after every route.
+const RAIL = [['today', '#/', 'book', 'Today'], ['all', '#/', 'lines', 'Timeline'], ['cal', `#/cal/${new Date().getFullYear()}`, 'cal', 'Calendar'],
+  ['map', '#/map', 'map', 'Map'], ['search', '#/search', 'search', 'Search'], ['prompts', '#/prompts', 'quote', 'Prompts'], ['settings', '#/settings', 'gear', 'Settings']];
+function buildRail() {
+  const el = document.createElement('nav');
+  el.id = 'rail'; el.setAttribute('aria-label', 'Day Two');
+  el.innerHTML = `<div class="rl-brand"><img src="icons/dt3-192.png" alt="" width="32" height="32"><span>Day Two</span></div>
+    <button class="btn rl-new" data-rail="new">${icon('plus', 20)}New entry</button>
+    <ul>${RAIL.map(([k, href, ic, label]) => `<li><a href="${href}" data-rail="${k}">${icon(ic, 20)}<span>${label}</span></a></li>`).join('')}</ul>`;
+  el.addEventListener('click', (ev) => {
+    const a = ev.target.closest('[data-rail]'); if (!a) return;
+    const k = a.dataset.rail;
+    if (k === 'new') return newEntry();
+    if (k !== 'today' && k !== 'all') return;
+    // Today and Timeline are the same page with a different pill
+    const want = k === 'all' ? 'all' : (filter === 'all' ? 'today' : filter);
+    if (document.body.dataset.page === 'today') { ev.preventDefault(); ev.stopPropagation(); if (want !== filter) { filter = want; sessionStorage.setItem('daytwo.filter', filter); transition('fade', viewToday).then(markRail); } }
+    else { filter = want; sessionStorage.setItem('daytwo.filter', filter); }
+  }, true);
+  $('#view').before(el);
+}
+function markRail() {
+  const page = document.body.dataset.page;
+  const on = page === 'today' ? (filter === 'all' ? 'all' : 'today') : page === 'entry' ? null : page;
+  document.querySelectorAll('#rail a[data-rail]').forEach(a => a.toggleAttribute('aria-current', a.dataset.rail === on));
+}
+
 // ------------------------------------------------------------------ boot
 async function boot() {
+  buildRail();
   setupGestures();
   addEventListener('scroll', () => document.body.classList.toggle('scrolled', scrollY > 4), { passive: true });
   try {
