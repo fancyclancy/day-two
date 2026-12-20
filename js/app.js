@@ -13,6 +13,7 @@ import * as backup from './backup.js';
 import * as lock from './lock.js';
 import * as P from './prompts.js';
 import * as R from './reminders.js';
+import * as sync from './sync.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -956,7 +957,11 @@ async function viewEntry(id) {
   const paintPhotos = () => { const ps = e.media.filter(m => m.kind === 'photo'), sec = $('.photos'); sec.dataset.n = Math.min(ps.length, 3); sec.innerHTML = photosHTML(ps); };
   const paintTags = () => { $('.ed-tags').innerHTML = (e.tags || []).map(t => `<button class="tagchip" data-act="tags">#${h(t)}</button>`).join(''); };
   paintPhotos(); paintTags();
-  const footText = () => { foot.textContent = e.isNew ? 'Saved on this phone as you write.' : `Saved on this phone · edited ${fmt(e.updated, { day: 'numeric', month: 'short' })}, ${timeOf(e.updated)}`; };
+  const footText = () => {
+    const where = sync.on() ? 'Saved and synced' : 'Saved on this device';
+    foot.textContent = (e.conflict ? 'Kept as a copy: this entry was edited on two devices at once. ' : '')
+      + (e.isNew ? `${where} as you write.` : `${where} · edited ${fmt(e.updated, { day: 'numeric', month: 'short' })}, ${timeOf(e.updated)}`);
+  };
   grow(); grow(title); fiveIns().forEach(grow); footText();
 
   let timer = null;
@@ -980,8 +985,18 @@ async function viewEntry(id) {
     el.addEventListener('input', () => { if (el.value.includes('\n')) el.value = el.value.replace(/\s*\n\s*/g, ' '); grow(el); later(); });
     el.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); (all[i + 1] || text).focus(); } });
   });
-  const typing = () => { const a = document.activeElement, t = a === title || a === text || !!a?.matches?.('.five-in'); done.hidden = !t; document.body.classList.toggle('typing', t); };
+  // The tools hide only while the on-screen keyboard is really up (they'd sit behind it). Focus alone isn't
+  // enough: on iOS a new entry's field is focused with no keyboard, which used to hide the tools until the
+  // keyboard had been raised and put away once. The keyboard shows as the visual viewport shrinking.
+  const coarse = matchMedia('(pointer: coarse)').matches;
+  const kbUp = () => { const vv = window.visualViewport; return !!vv && innerHeight - vv.height * vv.scale > 120; };
+  const typing = () => {
+    const a = document.activeElement, t = a === title || a === text || !!a?.matches?.('.five-in');
+    const kb = t && (!coarse || kbUp());
+    done.hidden = !kb; document.body.classList.toggle('typing', kb && coarse);
+  };
   [title, text, ...fiveIns()].forEach(el => { el.addEventListener('focus', typing); el.addEventListener('blur', () => setTimeout(typing, 0)); });
+  window.visualViewport?.addEventListener('resize', typing);
   const flush = () => { if (timer || document.visibilityState === 'hidden') save(); };
   document.addEventListener('visibilitychange', flush);
   addEventListener('pagehide', flush);
@@ -1177,6 +1192,7 @@ async function viewEntry(id) {
     removeEventListener('pagehide', flush);
     document.body.classList.remove('typing');
     removeEventListener('resize', refit);
+    window.visualViewport?.removeEventListener('resize', typing);
     unsub();
     voice.player.clear();
     await save();
@@ -1762,6 +1778,7 @@ async function viewSettings() {
   const [journals, all, lk, faceOK, whisper, last, est] = await Promise.all([db.journals(), db.allEntries(), lock.config(), lock.canFaceID(),
     db.getMeta('whisper', null), db.getMeta('lastBackup', 0), navigator.storage?.estimate?.().catch(() => null)]);
   const [rems, subd] = await Promise.all([R.list(), R.subscribed()]);
+  const acct = sync.account();
   const counts = new Map(); for (const e of all) counts.set(e.journalId, (counts.get(e.journalId) || 0) + 1);
   const memos = all.reduce((n, e) => n + e.media.filter(m => m.kind === 'audio').length, 0), pics = all.reduce((n, e) => n + e.media.filter(m => m.kind === 'photo').length, 0);
   const after = lock.AFTER.find(([ms]) => ms === (lk?.after ?? 5 * 60e3))?.[1] || '';
@@ -1803,6 +1820,18 @@ async function viewSettings() {
         ${whisper?.on || whisper?.since ? `<button class="opt" data-s="drop-model">${icon('trash')}Remove speech model<span class="meta">${transcribe.MODEL_MB} MB</span></button>` : ''}</div>
       <p class="note">Whisper (English) runs on this phone. It's a one-time download of about ${transcribe.MODEL_MB} MB; your recordings never leave the phone.</p></section>
 
+    <section class="sgroup" id="sync" aria-labelledby="sg-s"><h2 id="sg-s">Sync</h2>
+      ${acct ? `<div class="opts">
+        <button class="opt" data-s="sync-now">${icon('sync')}<span class="rem-t">Sync now<span class="rem-when sync-state" aria-live="polite">${h(syncLine())}</span></span></button>
+        <div class="opt static">${icon('person')}${h(acct.name)}<span class="meta num sync-space">…</span></div>
+        <button class="opt" data-s="sync-off">Stop syncing on this device</button>
+        <button class="opt" data-s="sync-delete">${icon('trash')}Delete the online copy</button></div>
+      <p class="note">Your journal stays the same on every device signed in as ${h(acct.name)}. It's encrypted with your sync passphrase before it leaves this device, so the server can't read it. The lock and reminders are set on each device.</p>`
+      : `<div class="opts">
+        <button class="opt" data-s="sync-in">${icon('person')}Sign in</button>
+        <button class="opt" data-s="sync-new">${icon('plus')}Make a sync account</button></div>
+      <p class="note">Keep this journal the same on your phone and laptop. Everyone has their own account, so someone else using Day Two on their own phone keeps a journal of their own. Everything is encrypted with your passphrase before it leaves this device.</p>`}</section>
+
     <section class="sgroup" id="backup" aria-labelledby="sg-b"><h2 id="sg-b">Backup</h2>
       <div class="opts">
         <button class="opt" data-s="export">${icon('share')}Export a backup<span class="meta">${last ? h(fmt(last, { day: 'numeric', month: 'short', ...(isThisYear(last) ? {} : { year: 'numeric' }) })) : 'Never'}</span></button>
@@ -1811,7 +1840,7 @@ async function viewSettings() {
 
     <section class="sgroup about" aria-labelledby="sg-a"><h2 id="sg-a">On this phone</h2>
       <p class="num">${plural(all.length, 'entry', 'entries')} · ${plural(memos, 'voice memo')} · ${plural(pics, 'photo')}${est?.usage ? ` · ${mb(est.usage)} used` : ''}</p>
-      <p class="note">Everything stays on this phone unless you export it.</p></section>`;
+      <p class="note">${acct ? 'Everything is kept on this device, with an encrypted copy online for your other devices.' : 'Everything stays on this device unless you export it or turn on sync.'}</p></section>`;
 
   const repaint = () => transition('none', async () => { const y = scrollY; await viewSettings(); scrollTo(0, y); });
   view().onclick = async (ev) => {
@@ -1824,6 +1853,11 @@ async function viewSettings() {
     if (s === 'passcode') passcodeSheet(repaint);
     if (s === 'lock-now') lock.lockNow();
     if (s === 'export') exportSheet(repaint);
+    if (s === 'sync-new') syncAccountSheet(true, repaint);
+    if (s === 'sync-in') syncAccountSheet(false, repaint);
+    if (s === 'sync-now') { sync.syncNow(); }
+    if (s === 'sync-off') syncOffSheet(false, repaint);
+    if (s === 'sync-delete') syncOffSheet(true, repaint);
     if (b.dataset.rem) return reminderSheet(rems.find(r => r.id === b.dataset.rem), rems, subd, repaint);
     if (s === 'rem-add') return reminderSheet(null, rems, subd, repaint);
     if (s === 'rem-test') {
@@ -1861,6 +1895,88 @@ async function viewSettings() {
     }
   };
   if (settingsFocus) { const f = settingsFocus; settingsFocus = null; landing = () => $('#' + f)?.scrollIntoView({ block: 'start' }); }
+  if (acct) {
+    const unsub = sync.subscribe(() => { const el = $('.sync-state'); if (el) el.textContent = syncLine(); });
+    cleanup = async () => unsub();
+    sync.usage().then(u => { const el = $('.sync-space'); if (el) el.textContent = `${mb(u.bytes)} of ${Math.round(u.limit / 1e9)} GB`; })
+      .catch(() => { const el = $('.sync-space'); if (el) el.textContent = ''; });
+  }
+}
+
+// ---- sync (js/sync.js)
+function syncLine() {
+  const st = sync.status, p = st.progress;
+  if (p) return p.phase === 'up' ? `Sending ${p.done} of ${p.total}…` : `Fetching photos and memos, ${p.done} of ${p.total}…`;
+  if (st.state === 'syncing') return 'Syncing…';
+  if (st.state === 'offline') return 'Offline. It will sync when you\u2019re connected';
+  if (st.state === 'error') return st.error;
+  if (!st.last) return 'Not synced yet';
+  const ago = Date.now() - st.last;
+  return ago < 60e3 ? 'Synced just now' : ago < 3600e3 ? `Synced ${Math.round(ago / 60e3)} min ago` : `Synced ${startOfDay(st.last) === startOfDay() ? 'today' : fmt(st.last, { day: 'numeric', month: 'short' })}, ${timeOf(st.last)}`;
+}
+function syncAccountSheet(make, done) {
+  const s = sheet(`<h2>${make ? 'Make a sync account' : 'Sign in to sync'}</h2>
+    <p class="sub">${make ? 'Choose a name and a passphrase. You\u2019ll use both to sign in on your other devices.' : 'Use the name and passphrase from your other device.'}</p>
+    <form class="form" autocomplete="off">
+      <input class="input" name="name" placeholder="Name" aria-label="Name" maxlength="30" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+      <input class="input" name="pass" type="password" placeholder="Sync passphrase" aria-label="Sync passphrase" autocomplete="${make ? 'new-password' : 'current-password'}" required>
+      ${make ? `<input class="input" name="pass2" type="password" placeholder="Passphrase again" aria-label="Passphrase again" autocomplete="new-password" required>
+      <input class="input" name="invite" placeholder="Invite code" aria-label="Invite code" autocapitalize="none" autocorrect="off" spellcheck="false" required>` : ''}
+      <p class="note sync-msg" role="status"></p>
+      <button class="btn" type="submit">${make ? 'Make account and sync' : 'Sign in and sync'}</button>
+    </form>
+    <p class="note">${make ? 'Write the passphrase down somewhere safe. It can\u2019t be reset: without it, the online copy can\u2019t be opened (the journal on your devices is unaffected).' : 'What\u2019s on this device is added to your account\u2019s journal, and journals with the same name are joined.'}</p>`);
+  const form = $('form', s.el), msg = $('.sync-msg', s.el), btn = $('button[type="submit"]', form);
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const name = form.name.value.trim(), pass = form.pass.value;
+    if (make && pass.length < 8) { msg.textContent = 'Use at least 8 characters. A few words is easiest to remember.'; return; }
+    if (make && pass !== form.pass2.value) { msg.textContent = 'The passphrases don\u2019t match.'; return; }
+    btn.disabled = true; btn.textContent = make ? 'Making your account…' : 'Signing in…'; msg.textContent = '';
+    document.activeElement?.blur?.();
+    try {
+      // the first sync starts at once; the sheet shows its progress
+      const first = make ? sync.signUp(name, pass, form.invite.value.trim()) : sync.signIn(name, pass);
+      const unsub = sync.subscribe(() => { if (sync.on()) btn.textContent = syncLine(); });
+      await first; unsub();
+      if (sync.status.state === 'error') throw Object.assign(new Error(sync.status.error), { shown: true });
+      closeSheet(); toast(make ? 'Sync is on' : `Signed in as ${sync.account()?.name || name}`); done();
+    } catch (err) {
+      console.warn(err);
+      btn.disabled = false; btn.textContent = make ? 'Make account and sync' : 'Sign in and sync';
+      if (sync.on()) { closeSheet(); toast('Sync is on. It will finish later'); done(); return; }
+      msg.textContent = err.shown ? err.message : sync.explain(err);
+    }
+  });
+  setTimeout(() => form.name.focus(), 60);
+}
+function syncOffSheet(remove, done) {
+  const name = sync.account()?.name || '';
+  const s = sheet(remove
+    ? `<h2>Delete the online copy?</h2><p class="sub">The account ${h(name)} and everything stored online for it are removed, and every device stops syncing. The journal on each device stays as it is. This can\u2019t be undone.</p>
+      <div class="actions"><button class="btn danger-text" data-x="go">${icon('trash', 20)}Delete online copy</button><button class="btn quiet" data-x="no">Cancel</button></div>`
+    : `<h2>Stop syncing on this device?</h2><p class="sub">The journal here stays as it is; it just stops keeping in step with your other devices. You can sign in again any time.</p>
+      <div class="actions"><button class="btn" data-x="go">Stop syncing</button><button class="btn quiet" data-x="no">Cancel</button></div>`);
+  s.el.addEventListener('click', async (ev) => {
+    const b = ev.target.closest('[data-x]'); if (!b) return;
+    if (b.dataset.x === 'no') return closeSheet();
+    b.disabled = true;
+    try {
+      if (remove) await sync.deleteOnline(); else await sync.signOut();
+      closeSheet(); toast(remove ? 'Online copy deleted' : 'Sync is off on this device'); done();
+    } catch (err) { b.disabled = false; toast(sync.explain(err)); }
+  });
+}
+// Changes from another device: settings again, "written today" for reminders, and the page redrawn (not
+// the editor, and not under an open sheet: the next visit shows them).
+async function syncArrived(ch) {
+  if (ch.prefs) await loadSettings();
+  for (const e of ch.entries || []) if (!e.deleted && e.journalId) R.wrote(e);
+  (ch.media || []).forEach(id => photos.forget(id.replace(/\.t$/, '')));
+  answeredCache = null;
+  const page = document.body.dataset.page;
+  if (page === 'entry' || page === 'map' || openSheet) return;
+  transition('none', async () => { const y = scrollY; await route(); scrollTo(0, y); });
 }
 
 // ---- reminders (js/reminders.js)
@@ -2085,6 +2201,7 @@ async function boot() {
     navigator.serviceWorker.startMessages?.();
   }
   setTimeout(() => R.sync(), 2000);
+  await sync.init({ busyId: () => editing?.id, onChanges: syncArrived });
   // a cold start shows the launch screen for at least a moment, then dissolves it; resumes never see it
   const hold = 300 - performance.now();
   if (hold > 0 && !document.documentElement.classList.contains('no-splash')) await new Promise(r => setTimeout(r, hold));

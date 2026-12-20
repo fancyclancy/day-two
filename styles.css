@@ -764,3 +764,8 @@ html[data-nav="fade"]::view-transition-old(root) { animation: vt-hold .18s linea
 .rem-field input[type="time"] { font-variant-numeric: tabular-nums; }
 .rem-days { display: flex; justify-content: space-between; gap: 6px; }
 .rem-days .pill { flex: 1; min-width: 0; height: 44px; padding: 0; justify-content: center; font-variant-numeric: tabular-nums; }
+
+/* ---------------------------------------------------------------- sync (Settings › Sync) */
+.opt.static { cursor: default; }
+.opt.static:active { background: none; }
+.sync-state { overflow-wrap: anywhere; }
