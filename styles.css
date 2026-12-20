@@ -155,6 +155,8 @@ body.ready #splash { opacity: 0; pointer-events: none; transition: opacity .3s c
 .dateblock .ask { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; font-size: 15px; line-height: 20px; color: var(--ink-2); text-align: left; padding: 6px 0; }
 .dateblock .ask b { color: var(--ink); font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
 
+/* Today's two halves: one under the other on a phone, side by side on a laptop (see the end of the file) */
+.t-aside, .t-main { display: contents; }
 .cards { display: grid; gap: 10px; margin-top: var(--s5); }
 .card {
   display: flex; flex-direction: column; min-height: 128px; padding: 16px 18px 14px; border-radius: 22px;
@@ -769,3 +771,73 @@ html[data-nav="fade"]::view-transition-old(root) { animation: vt-hold .18s linea
 .opt.static { cursor: default; }
 .opt.static:active { background: none; }
 .sync-state { overflow-wrap: anywhere; }
+
+/* ---------------------------------------------------------------- laptop and desktop (1024 px and wider)
+   The phone layout stays as it is underneath. On a wide screen the views move into a sidebar on the left,
+   pages widen to use the room (Today in two columns, the year in four, a month beside its day), the
+   editor keeps a comfortable line length, and sheets open as dialogs in the middle instead of rising
+   from the bottom. */
+#rail { display: none; }
+@media (min-width: 1024px) {
+  :root { --rail-w: 248px; --gutter: 32px; }
+  body { padding-left: var(--rail-w); }
+  #rail {
+    position: fixed; z-index: 6; top: 0; bottom: 0; left: 0; width: var(--rail-w); display: flex; flex-direction: column; gap: var(--s5);
+    padding: 22px 16px 24px; border-right: 1px solid var(--rule); background: var(--paper); view-transition-name: rail;
+  }
+  ::view-transition-group(rail), ::view-transition-old(rail), ::view-transition-new(rail) { animation: none; }
+  html.cover #rail, html.locked #rail { visibility: hidden; }
+  .rl-brand { display: flex; align-items: center; gap: 10px; padding: 0 8px; font-size: 19px; line-height: 24px; font-weight: 600; letter-spacing: -.01em; }
+  .rl-brand img { border-radius: 8px; }
+  .rl-new { min-height: 44px; font-size: 15px; }
+  #rail ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+  #rail ul a { display: flex; align-items: center; gap: 12px; height: 42px; padding: 0 12px; border-radius: 12px; font-size: 15px; font-weight: 500; color: var(--ink-2);
+    transition: background-color .12s ease, color .12s ease; }
+  #rail ul a:hover { background: var(--paper-2); color: var(--ink); }
+  #rail ul a[aria-current] { background: var(--ink); color: var(--paper); }
+
+  #view { max-width: 880px; padding-top: 28px; padding-bottom: 64px; }
+  #view:has(.t-aside), #view:has(.ygrid), #view:has(.mbody) { max-width: 1160px; }
+  body[data-page="entry"] #view { max-width: 800px; }
+  body[data-page="map"] #view { max-width: none; }
+
+  /* Today: the sidebar has the views, so the header keeps only its greeting */
+  .t-greet h1 { font-size: 28px; line-height: 34px; }
+  .t-greet .hbtns { display: none; }
+  .t-body:has(.t-aside) { display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 0 56px; align-items: start; }
+  .t-aside { display: block; position: sticky; top: 24px; }
+  .t-main { display: block; min-width: 0; }
+  .t-main > .cards { margin-top: var(--s6); }
+  .t-main .cards { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
+  .cards > .dayhead, .cards > .empty { grid-column: 1 / -1; }
+  .t-main .empty { padding-top: var(--s8); }
+  .t-main .otd:first-child { margin-top: 0; }
+
+  /* Calendar: the year in four columns; a month with the chosen day's entries beside it */
+  .ygrid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+  .mini i { width: 22px; height: 22px; }
+  #view:has(.mbody) { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 0 48px; align-items: start; }
+  #view:has(.mbody) > .pbar, #view:has(.mbody) > .cal-head { grid-column: 1 / -1; }
+  #view:has(.mbody) > .dpanel { grid-column: 2; grid-row: 3; margin-top: var(--s5); position: sticky; top: 72px; }
+  .dpanel .cards { grid-template-columns: minmax(0, 1fr); }
+  .mday { aspect-ratio: 1 / .82; }
+
+  /* the editor: a calm column */
+  .ed-text { min-height: 50vh; }
+
+  /* sheets open as dialogs in the middle of the page area */
+  .sheet {
+    left: var(--rail-w); top: 50%; bottom: auto; max-width: 520px; max-height: 84vh; border-radius: 24px;
+    padding: 24px 28px 28px; box-shadow: var(--lift);
+    transform: translate3d(0, calc(-50% + 18px), 0); opacity: 0; transition: transform .32s var(--ease), opacity .2s ease;
+  }
+  .sheet-wrap.open .sheet { transform: translate3d(0, -50%, 0); opacity: 1; }
+  .sheet .grab { display: none; }
+  .toast { left: calc(50% + var(--rail-w) / 2); }
+}
+/* pointer affordances, wherever there's a mouse */
+@media (hover: hover) and (pointer: fine) {
+  .card:hover, .ytile:not(.blank):hover { filter: brightness(1.04); }
+  .ytile.blank:hover, .mday:not(.field):hover, .opt:hover, .tl-r:hover { background-color: var(--paper-2); }
+  .pill:not([aria-pressed="true"]):not(.solid):hover, .round.outline:hover { background: var(--paper-2); }
+}
