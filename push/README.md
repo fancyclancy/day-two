@@ -8,6 +8,8 @@ A Cloudflare Worker that sends Day Two's reminders as Web Push, because an iPhon
 | `src/webpush.js` | VAPID (ES256 JWT) and aes128gcm payload encryption with Web Crypto only, no npm packages |
 | `src/schedule.js` | Is a reminder due? Wall-clock time in the phone's own zone, 15-minute catch-up window |
 | `schema.sql` | D1 tables `devices` and `reminders` |
+| `src/sync.js` | Sync API under `/sync/` (accounts, encrypted records, encrypted media files in R2, usage); see the comment at its top |
+| `sync-schema.sql` | D1 `day-two-sync`: `users`, `records`, `blobs` |
 | `make-vapid.mjs` | Makes the VAPID key pair once into `.dev.vars` (gitignored) and prints the public key |
 | `test/` | `npm test`: encryption checked against `http_ece`, the VAPID token against Node's ECDSA, the schedule (zones, weekdays, midnight, DST). `test/e2e.mjs`: the whole flow against `npm run dev` with a fake push service that decrypts each push |
 
@@ -46,3 +48,14 @@ Reminder sent by the app in `PUT /reminders`: `{id, name, time: "21:00", days: [
     npx wrangler deploy                       # prints https://day-two-push.<account>.workers.dev
 
 Keep `.dev.vars` safe (or the secret in Cloudflare): a new VAPID key means every phone has to turn reminders on again.
+
+## Sync (phase 9)
+
+Encrypted journal copies for each person's devices: D1 `day-two-sync` (binding `SYNC`) and R2 `day-two-media` (binding `MEDIA`). The server never sees a passphrase or an encryption key, only ciphertext. Local test: `npx wrangler d1 execute day-two-sync --local --file sync-schema.sql`, `npm run dev`, then `node test/sync-e2e.mjs`.
+
+First deploy (after the owner switches on R2 in the Cloudflare dashboard):
+
+    npx wrangler r2 bucket create day-two-media
+    npx wrangler d1 execute day-two-sync --remote --file sync-schema.sql
+    npx wrangler secret put SYNC_INVITE      # the invite code people need to make an account (copy in .dev.vars)
+    npx wrangler deploy

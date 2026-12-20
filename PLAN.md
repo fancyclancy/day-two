@@ -133,3 +133,60 @@ A quote from a contemplative or philosophical tradition (Buddhism, Zen, Hinduism
 - **Accuracy rule (like Oppslag's):** every quote is checked against its original text, and only quotes found there go in. Many lines online are misattributed (the "Buddha quotes" problem), so no quote from quote sites alone.
 - **Translations must be public domain** (the originals are, many modern translations aren't): e.g. Legge's *Tao Te Ching* and *Zhuangzi*, Müller's *Dhammapada*, Long's or Haines's Marcus Aurelius, Long's Epictetus, Seneca's letters (Gummere), Arnold's *Bhagavad Gita*, Emerson, Thoreau, Julian of Norwich, Meister Eckhart (Evans), Rumi (Nicholson). Each quote records author, work, passage and translator, shown in the attribution.
 - Aim for about 100, a sentence or two each.
+
+## Phase 9: Sync between phone and laptop (planned 2026-12-18, built 2026-12-19)
+
+The goal: write on the iPhone or the laptop and see the same journal on both. The laptop opens the same address (`fancyclancy.github.io/day-two/`) in Safari or Chrome, and Safari can also add it to the Dock as a Mac app. Each device keeps its own full copy in IndexedDB, so both still work offline. Sync copies changes between them through Cloudflare.
+
+### Where the data goes
+
+| Option | Decision |
+|---|---|
+| **Cloudflare D1 + R2** (chosen) | Entries, journals and tags in a D1 database; photos and voice memos in an R2 bucket. Free up to 10 GB in R2 (owner may have to add a card to switch R2 on, even on the free tier). Uses the account and Worker the reminders already use. |
+| Google Drive app folder | Considered: owner already pays for Drive storage. Needs a Google Cloud project and a Worker-held sign-in to avoid hourly Google sign-ins on the Home Screen app. **Kept as the way out if R2 ever nears 10 GB.** |
+| iCloud (CloudKit JS) | Needs the $99/year Apple developer membership. No. |
+
+Rough size: a voice memo is about 1 MB a minute and a resized photo a few hundred KB to a couple of MB, so 10 GB should last years.
+
+### Privacy: end-to-end encrypted
+
+- The owner picks a **sync passphrase**. PBKDF2 (Web Crypto, high iteration count, random salt kept on the server) turns it into two keys: an **encryption key** that never leaves the devices, and an **access key** whose hash the Worker checks on every request.
+- Every record and every media file is encrypted with AES-GCM on the device before upload. Cloudflare stores only ciphertext, plus what sync itself needs: record ids, kinds, edit times, a deleted flag and sizes.
+- Lose the passphrase and the online copy can't be read. The copies on the devices are unaffected, and the .zip export stays as the backup.
+- The passcode / Face ID lock stays per device and is not synced.
+
+### What syncs and what doesn't
+
+- **Syncs:** journals (names, colours, order), entries (text, title, tags, prompt, place, weather, dates), photos, voice memos with their waveforms and transcripts, prompt pack on/off choices.
+- **Per device, not synced:** lock settings, reminders and their push subscriptions (each device decides whether it wants a 9 pm nudge; writing on either device still counts for "skip if already written", because the entry syncs to the phone and the phone tells the push server), the Whisper model download, map tiles cache.
+
+### How changes move
+
+- **Server (Worker routes under `/sync/`, a new D1 database `day-two-sync`, an R2 bucket `day-two-media`):** every accepted change gets the next number in a running sequence. `GET /sync/changes?since=N` returns everything after N; `POST /sync/push` sends a batch of encrypted records; `PUT` / `GET /sync/media/:id` upload and download one encrypted file. CORS only for fancyclancy.github.io, as with push.
+- **Device:** a new `outbox` store (IndexedDB version bump) records what changed and isn't uploaded yet; `meta` keeps the last sequence number seen. Sync runs when the app opens, when it comes back on screen, a few seconds after typing stops, and from a "Sync now" button. iPhone web apps can't sync in the background, so the phone catches up when it's opened.
+- **Deletes:** deleting an entry, journal or media file leaves a small "deleted" record (a tombstone) so the other device deletes it too. Today `deleteEntry` erases outright, so it changes to write the tombstone as well.
+- **Media:** a photo or memo never changes once saved, so it's uploaded once and downloaded once. The laptop fetches media in the background after the entries arrive, showing a quiet placeholder until then.
+- **Conflicts:** if the same entry was edited on both devices since they last synced, the newer edit wins, and the other version is kept as a copy of the entry marked "Edited on two devices" so nothing is lost. Journals and settings: newer wins.
+
+### Settings › Sync
+
+- **Turn on sync** (first device): choose and confirm the passphrase, then a progress bar while everything uploads. Shows a **sync code** (the vault's id, also as a QR code) for the second device.
+- **Join** (second device): enter the sync code and passphrase. If this device already has entries, they're merged in, not replaced.
+- Shows last synced time, a **Sync now** button, and **space used of 10 GB**. Warns at 8 GB, which is the time to move media to Google Drive (above).
+- **Turn off sync on this device:** keeps the local journal and stops syncing. **Delete the online copy:** asks first, explains it can't be undone, leaves the devices' copies alone.
+
+### Keeping the way out open
+
+All network code sits in `app/js/sync.js` behind a small storage layer (list changes, push records, put/get media), so the R2 part can be swapped for Google Drive later without touching the rest of the app.
+
+### Built 2026-12-19 (see `CLAUDE.md` › Sync)
+
+Changed from the plan above: instead of a sync code, **each person makes an account** (a name + their sync passphrase) and signs in with both on their other devices, so the owner's brother can use Day Two with his own account and his own journal. Making an account needs an **invite code** (Worker secret `SYNC_INVITE`) so strangers can't fill the storage; up to 10 people. No QR code (the name is easier). Tested against the local Worker with two browser origins as two devices: first upload, sign-in with journal joining, edits, deletes, a clash on both devices, photo deletion freeing space, prompt packs. Not yet deployed: **R2 isn't switched on** in the Cloudflare account (wrangler: "Please enable R2 through the Cloudflare Dashboard", code 10042). D1 `day-two-sync` is created (`cfa9f195-…`), schema not yet applied remotely.
+
+### Build order
+
+1. **Owner:** switch on R2 in the Cloudflare dashboard (may ask for a card; free up to 10 GB). Claude creates the D1 database and R2 bucket with wrangler.
+2. **Sync server:** routes added to the existing Worker (`push/` folder, rename to `worker/` optional), D1 schema, R2 binding. Tested with `wrangler dev` and a script playing two devices, including deletes and conflicts.
+3. **Sync in the app:** `sync.js`, encryption, outbox and tombstones, IndexedDB upgrade, media upload/download. Tested in the preview with two browser profiles (`day-two` on 8791 and `day-two-alt` on 8792) against the local Worker.
+4. **Settings › Sync**, pairing with code + QR, first-upload progress, space used. Bump `SHELL`.
+5. **Publish** (ask first), deploy the Worker, turn sync on on the iPhone, join on the laptop, and test both ways, including offline edits and the same entry edited on both.

@@ -10,9 +10,17 @@
 //              (a photo's thumbnail is its own record, '<photo id>.t', so lists never load the big picture)
 //              (bytes as an ArrayBuffer, not a Blob: WebKit has lost Blobs kept in IndexedDB before)
 //   meta      {key, value}
+//
+// Sync (sync.js): every change made on this device is reported through onLocalChange(kind, id) so it can be
+// sent on; changes arriving from another device are written with {quiet: true}, which reports nothing.
+// entry.mod / journal.mod stamp each version (any save, edits or not), which is how a device tells its own
+// change coming back from a newer one.
 
 const NAME = 'day-two', VERSION = 1;
 let dbp = null;
+let hook = null;
+export function onLocalChange(f) { hook = f; }
+const mark = (kind, id) => { try { hook?.(kind, id); } catch (e) { console.warn(e); } };
 
 function open() {
   return dbp ||= new Promise((resolve, reject) => {
@@ -66,20 +74,24 @@ export async function journals() {
   return journalCache = all.sort((a, b) => a.order - b.order);
 }
 export async function journal(id) { const all = await journals(); return all.find(j => j.id === id) || all[0]; }
-export async function saveJournal(j) {
+export async function saveJournal(j, { quiet = false } = {}) {
+  if (!quiet) j.mod = Date.now();
   await done((await store('journals', 'readwrite')).put(j));
   journalCache = null;
+  if (!quiet) mark('journal', j.id);
   return j;
 }
 // a journal can go only when another is left; its entries move to that one
-export async function deleteJournal(id, moveTo) {
+export async function deleteJournal(id, moveTo, { quiet = false } = {}) {
   const d = await open();
   const t = d.transaction(['journals', 'entries'], 'readwrite');
   const es = await done(t.objectStore('entries').index('journalId').getAll(id));
-  for (const e of es) { e.journalId = moveTo; t.objectStore('entries').put(e); }
+  for (const e of es) { e.journalId = moveTo; e.mod = Date.now(); t.objectStore('entries').put(e); }
   t.objectStore('journals').delete(id);
   await new Promise((res, rej) => { t.oncomplete = res; t.onerror = () => rej(t.error); });
   journalCache = null;
+  es.forEach(e => mark('entry', e.id));   // the entries moved, wherever the deletion came from
+  if (!quiet) mark('journal', id);
   return es.length;
 }
 export async function addJournal(name, color) {
@@ -94,13 +106,18 @@ export function newEntry(journalId, at = Date.now()) {
 export const isEmpty = (e) => !e.title.trim() && !e.text.trim() && !e.media.length;
 export async function entry(id) { return done((await store('entries')).get(id)); }
 // touch: false keeps the edit time (a transcript arriving isn't an edit)
-export async function saveEntry(e, { touch = true } = {}) {
+// quiet: a copy from another device, kept exactly as it came (its own edit time and stamp)
+export async function saveEntry(e, { touch = true, quiet = false } = {}) {
   e.day = dayKey(e.at);
-  if (touch || !e.updated) e.updated = Date.now();
+  if (!quiet) {
+    if (touch || !e.updated) e.updated = Date.now();
+    e.mod = Math.max(Date.now(), (e.mod || 0) + 1);
+  }
   await done((await store('entries', 'readwrite')).put(e));
+  if (!quiet) mark('entry', e.id);
   return e;
 }
-export async function deleteEntry(id) {
+export async function deleteEntry(id, { quiet = false } = {}) {
   const d = await open();
   const t = d.transaction(['entries', 'media'], 'readwrite');
   t.objectStore('entries').delete(id);
@@ -108,6 +125,7 @@ export async function deleteEntry(id) {
   const keys = await done(media.index('entryId').getAllKeys(id));
   keys.forEach(k => media.delete(k));
   await new Promise((res, rej) => { t.oncomplete = res; t.onerror = () => rej(t.error); });
+  if (!quiet) { mark('entry', id); keys.forEach(k => mark('media', k)); }
 }
 // entries between two times, newest first
 export async function entriesBetween(from, to) {
@@ -135,14 +153,18 @@ export async function entryDays() {
 export const lastAt = () => edge('prev');
 
 // ---- media bytes (voice memos, photos and their thumbnails)
-export async function putMedia(m) { await done((await store('media', 'readwrite')).put(m)); return m; }
+export async function putMedia(m, { quiet = false } = {}) { await done((await store('media', 'readwrite')).put(m)); if (!quiet) mark('media', m.id); return m; }
 export async function getMedia(id) { return done((await store('media')).get(id)); }
-export async function deleteMedia(id) { await done((await store('media', 'readwrite')).delete(id)); }
+export async function deleteMedia(id, { quiet = false } = {}) { await done((await store('media', 'readwrite')).delete(id)); if (!quiet) mark('media', id); }
 export async function mediaKeys() { return done((await store('media')).getAllKeys()); }
 
 // ---- small settings, kept in IndexedDB beside the entries so an export carries them
 export async function getMeta(key, fallback = null) { const r = await done((await store('meta')).get(key)); return r ? r.value : fallback; }
-export async function setMeta(key, value) { await done((await store('meta', 'readwrite')).put({ key, value })); }
+// 'settings' carries the prompt-pack choices, which sync between devices
+export async function setMeta(key, value, { quiet = false } = {}) {
+  await done((await store('meta', 'readwrite')).put({ key, value }));
+  if (key === 'settings' && !quiet) mark('prefs', 'prefs');
+}
 
 // Ask the browser to keep our data even under storage pressure (Home Screen apps are already exempt
 // from Safari's 7-day rule; this is the belt to that braces). Asked once, after the first entry.

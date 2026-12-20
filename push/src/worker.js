@@ -15,6 +15,7 @@
 
 import { sendPush } from './webpush.js';
 import { dueOccurrence, validZone } from './schedule.js';
+import { handleSync, HttpError as SyncError } from './sync.js';
 
 const MAX_DEVICES = 20;        // it's one person's app; caps what a stranger could make it do
 const MAX_REMINDERS = 20;
@@ -33,7 +34,7 @@ export default {
       for (const [k, v] of Object.entries(cors || {})) res.headers.set(k, v);
       return res;
     } catch (e) {
-      if (e instanceof HttpError) return json({ error: e.message }, e.status, cors);
+      if (e instanceof HttpError || e instanceof SyncError) return json({ error: e.message }, e.status, cors);
       console.error(e);
       return json({ error: 'server error' }, 500, cors);
     }
@@ -51,7 +52,7 @@ function corsHeaders(req, env) {
   if (!origin) return null;
   const allowed = (env.ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean);
   if (!allowed.includes(origin)) return null;
-  return { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'POST, PUT, DELETE, OPTIONS',
+  return { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Max-Age': '86400', Vary: 'Origin' };
 }
 
@@ -59,6 +60,8 @@ async function route(req, env) {
   const { pathname } = new URL(req.url);
   const key = `${req.method} ${pathname}`;
   if (key === 'GET /') return json({ ok: true, service: 'day-two-push' });
+  // Sync (src/sync.js): everyone's encrypted journal copies, phone ↔ laptop.
+  if (pathname.startsWith('/sync/')) return handleSync(req, env, pathname.slice(6));
   // Local testing only (DEV=1 lives in .dev.vars, never in the deployed Worker): run the cron at a chosen time.
   if (key === 'POST /__run' && env.DEV === '1') return json(await runDue(env, +new URL(req.url).searchParams.get('time') || Date.now()));
   const handlers = { 'POST /subscribe': subscribe, 'PUT /reminders': putReminders, 'POST /done': done,

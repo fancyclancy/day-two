@@ -17,3 +17,14 @@ database_id = "1108b2af-0b5e-49d5-b6e1-68fad14e1f62"
 ALLOWED_ORIGINS = "https://fancyclancy.github.io"
 VAPID_SUBJECT = "https://fancyclancy.github.io/day-two/"
 # VAPID_PRIVATE_JWK is a secret: `npx wrangler secret put VAPID_PRIVATE_JWK` (never in git)
+
+# Sync (src/sync.js): encrypted journal copies. D1 day-two-sync (schema: sync-schema.sql) + R2 day-two-media.
+# SYNC_INVITE is a secret (`npx wrangler secret put SYNC_INVITE`): the code needed to make an account.
+[[d1_databases]]
+binding = "SYNC"
+database_name = "day-two-sync"
+database_id = "cfa9f195-529f-4f10-9a72-9c23e0d2ec69"
+
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "day-two-media"
