@@ -921,8 +921,12 @@ async function locate(e, { fresh = false } = {}) {
 }
 const stripTransient = (e) => { const { isNew, locating, locDenied, recordNow, fromPhoto, ...rest } = e; return rest; };
 // save without the editor's own flags, and carry the stored day and edit time back
-async function store(e, opts) { const s = await db.saveEntry(stripTransient(e), opts); e.updated = s.updated; e.day = s.day; if (opts?.touch !== false) R.wrote(e); return e; }
+// (savedAs remembers what was last stored, so leaving an entry that wasn't changed doesn't count as an edit)
+const savedAs = new WeakMap();
+const sigOf = (e) => { const { mod, updated, day, ...rest } = stripTransient(e); return JSON.stringify(rest); };
+async function store(e, opts) { const sig = sigOf(e), s = await db.saveEntry(stripTransient(e), opts); savedAs.set(e, sig); e.updated = s.updated; e.day = s.day; if (opts?.touch !== false) R.wrote(e); return e; }
 let editing = null;   // the entry open in the editor
+let takeRemote = null; // the open editor's way to take a newer version from another device
 
 function sideHTML(e) {
   const w = geo.describe(e.weather);
@@ -946,6 +950,7 @@ async function viewEntry(id) {
   if (!e) { view().innerHTML = `<div class="empty">${WAVE}<h2>This entry isn't here</h2><p>It may have been deleted.</p><a class="btn inline" href="#/">Back to Today</a></div>`; return; }
   drafts.delete(id);
   editing = e;
+  if (!e.isNew) savedAs.set(e, sigOf(e));
   let j = await db.journal(e.journalId);
   // a Gratitude prompt opens as Five good things: five numbered lines, kept in the text as "1. …" lines
   let five = e.prompt?.five ? splitFive(e.text) : null;
@@ -992,6 +997,7 @@ async function viewEntry(id) {
     e.title = title.value; e.text = currentText();
     if (db.isEmpty(e)) { if (!e.isNew) { await db.deleteEntry(e.id); e.isNew = true; } return; }
     const first = e.isNew;
+    if (!first && savedAs.get(e) === sigOf(e)) return;   // nothing changed
     e.isNew = false;
     await store(e);
     if (first) { freshId = e.id; db.persist(); }
@@ -1204,6 +1210,32 @@ async function viewEntry(id) {
       e.media.forEach(x => x.kind === 'audio' && paintMemo(x));
     });
   }
+  // Sync brings a newer version of this entry from another device: show it here, unless something is being
+  // written (then false, and sync keeps both). All in one go, so no keystroke can fall in between.
+  takeRemote = (val) => {
+    if (val.id !== e.id || e.isNew || timer || openSheet || JSON.stringify(val.prompt || null) !== JSON.stringify(e.prompt || null)) return false;
+    if (savedAs.get(e) !== sigOf({ ...e, title: title.value, text: currentText() })) return false;
+    const js = db.journalNow(val.journalId);
+    if (!js) return false;
+    Object.assign(e, val);
+    savedAs.set(e, sigOf(e));
+    const put = (el, v) => { if (el.value === v) return; const at = document.activeElement === el ? el.selectionStart : null; el.value = v; if (at != null) el.setSelectionRange(at, at); };
+    put(title, e.title);
+    if (five) { const f = splitFive(e.text); fiveIns().forEach((el, i) => { put(el, f.items[i] || ''); grow(el); }); put(text, f.rest); }
+    else put(text, e.text);
+    grow(); grow(title);
+    j = js;
+    for (const el of [$('.jpick'), $('.ed-field')]) el.className = el.className.replace(/\bj-\w+/, 'j-' + j.color);
+    $('.jpick').setAttribute('aria-label', 'Journal: ' + j.name);
+    $('.jpick span:nth-child(2)').textContent = j.name;
+    dt.value = localInput(e.at); $('.ed-date-text').innerHTML = dateHTML(e); paintSide(e);
+    paintPhotos(); paintTags();
+    const audio = e.media.filter(m => m.kind === 'audio');
+    $('.memos').innerHTML = audio.map(memoHTML).join(''); audio.forEach(prepare); fitWaves(e.media);
+    footText();
+    return true;
+  };
+
   // a brand-new entry opens ready to type (iOS only raises the keyboard inside the tap's own task, so
   // this works in a browser tab and on desktop; on the phone one tap on the page starts writing)
   if (e.recordNow) { e.recordNow = false; record(); }
@@ -1218,7 +1250,7 @@ async function viewEntry(id) {
     unsub();
     voice.player.clear();
     await save();
-    editing = null;
+    editing = null; takeRemote = null;
   };
 }
 
@@ -2253,7 +2285,7 @@ async function boot() {
     navigator.serviceWorker.startMessages?.();
   }
   setTimeout(() => R.sync(), 2000);
-  await sync.init({ busyId: () => editing?.id, onChanges: syncArrived });
+  await sync.init({ busyId: () => editing?.id, takeOpen: (v) => !!takeRemote?.(v), onChanges: syncArrived });
   // a cold start shows the launch screen for at least a moment, then dissolves it; resumes never see it
   const hold = 300 - performance.now();
   if (hold > 0 && !document.documentElement.classList.contains('no-splash')) await new Promise(r => setTimeout(r, hold));

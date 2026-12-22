@@ -11,6 +11,9 @@
 // everything new since the last change number seen (meta 'sync'.since), then pushes the outbox. A change
 // that arrives for something also changed here and not yet sent is a clash: for an entry both versions are
 // kept (the older one as a copy marked "Edited on two devices"); for anything else the newer one wins.
+// Our own pushes come back in the next pull too. When the entry has been typed in since, the version coming
+// back is no longer the one here, so the stamps of what was sent are kept (meta 'syncSent') to tell our echo
+// from another device's change: an echo is never a clash.
 // The server refuses a push of something another device changed after our last pull; we pull and try again.
 // Media files arriving are fetched after the records (meta 'syncNeed'), a few at a time.
 //
@@ -26,8 +29,10 @@ let st = null;            // {id, name, auth, key, since, merge, last}
 let key = null;           // the AES-GCM CryptoKey
 const out = new Map();    // 'kind:id' → generation (a change during a push isn't lost)
 let gen = 0;
+let sentMods = {};            // entry id → the stamps (mod) of the last versions sent from here
 let need = {};            // media id → its description, waiting for its file
 let busyId = () => null;  // the entry open in the editor
+let takeOpen = () => false; // hand the open, unedited entry a newer version; false if it has unsaved writing
 let onChanges = () => {};
 const listeners = new Set();
 export const status = { state: 'off', last: 0, error: '', progress: null };
@@ -41,6 +46,7 @@ export const pending = () => out.size;
 
 export async function init(opts = {}) {
   busyId = opts.busyId || busyId;
+  takeOpen = opts.takeOpen || takeOpen;
   onChanges = opts.onChanges || onChanges;
   st = await db.getMeta('sync', null);
   for (const k of await db.getMeta('syncOut', [])) out.set(k, 0);
@@ -67,6 +73,13 @@ function mark(kind, id) {
 let outTimer = 0;
 function saveOut() { clearTimeout(outTimer); outTimer = setTimeout(() => db.setMeta('syncOut', [...out.keys()]), 250); }
 const saveNeed = () => db.setMeta('syncNeed', need);
+const SENT_ENTRIES = 200, SENT_MODS = 8;
+function noteSent(id, mod) {
+  const mods = [...(sentMods[id] || []).filter(m => m !== mod), mod].slice(-SENT_MODS);
+  delete sentMods[id]; sentMods[id] = mods;   // newest last, so the oldest entries drop off first
+  const ids = Object.keys(sentMods);
+  for (const x of ids.slice(0, Math.max(0, ids.length - SENT_ENTRIES))) delete sentMods[x];
+}
 const saveState = () => db.setMeta('sync', st);
 let timer = 0;
 function schedule(ms) { clearTimeout(timer); timer = setTimeout(() => syncNow(), ms); }
@@ -121,7 +134,8 @@ async function start(r, k) {
   st = { id: r.id, name: r.name, auth: k.auth, key: k.key, since: 0, merge: true, last: 0 };
   key = await C.importKey(k.key);
   await saveState();
-  out.clear(); need = {};
+  out.clear(); need = {}; sentMods = {};
+  await db.setMeta('syncSent', sentMods);
   for (const j of await db.journals()) out.set(`journal:${j.id}`, 0);
   for (const e of await db.allEntries()) out.set(`entry:${e.id}`, 0);
   for (const id of await db.mediaKeys()) out.set(`media:${id}`, 0);
@@ -133,9 +147,9 @@ async function start(r, k) {
 }
 // Stop on this device: the journal here stays as it is.
 export async function signOut() {
-  st = null; key = null; out.clear(); need = {};
+  st = null; key = null; out.clear(); need = {}; sentMods = {};
   clearTimeout(timer);
-  await Promise.all([db.setMeta('sync', null), db.setMeta('syncOut', []), db.setMeta('syncNeed', {})]);
+  await Promise.all([db.setMeta('sync', null), db.setMeta('syncOut', []), db.setMeta('syncNeed', {}), db.setMeta('syncSent', {})]);
   emit({ state: 'off', last: 0, error: '', progress: null });
 }
 // Remove the online copy (every device signed in to this account stops syncing; their copies stay).
@@ -185,6 +199,7 @@ async function cycle() {
 // ---- pull
 
 async function pull(changed) {
+  sentMods = await db.getMeta('syncSent', {});   // another tab may have sent something
   for (;;) {
     const page = await api('GET', `changes?since=${st.since}`);
     for (const rec of page.records) {
@@ -206,16 +221,19 @@ async function apply(rec, changed) {
   if (rec.kind === 'entry') {
     const local = await db.entry(rec.id);
     if (local && local.mod === rec.mod) return;          // our own change coming back, or nothing new
+    if (!rec.deleted && sentMods[rec.id]?.includes(rec.mod)) return;   // ours too, from before the latest typing
     if (!local && rec.deleted) return;
     const busy = busyId() === rec.id;
     if (dirty || busy) {
-      if (rec.deleted) return;                             // edited here since: ours goes up again
+      if (rec.deleted) { if (!dirty) mark('entry', rec.id); return; }   // open or edited here: ours goes up again
       if (!local) {                                        // deleted here, changed there: keep theirs
         await db.saveEntry(val, { quiet: true }); out.delete(k); saveOut();
         changed.entries.push(val);
         return;
       }
       if (contentOf(local) === contentOf(val)) return;
+      // open here but not edited: the editor takes the newer version in place
+      if (!dirty && takeOpen(val)) { await db.saveEntry(val, { quiet: true }); changed.entries.push(val); return; }
       // both changed: keep both. The newer keeps its place; the other becomes a marked copy (the copy is new
       // here, so it goes up with the next push). The entry open in the editor always keeps its place.
       const theirsNewer = !busy && val.updated > local.updated;
@@ -285,8 +303,10 @@ async function pushOut() {
       const rec = await recordFor(k);
       bytes += rec.size || 0; delete rec.size;
       batch.push(rec);
+      if (rec.kind === 'entry' && !rec.deleted) noteSent(rec.id, rec.mod);
       if (total > 20) emit({ progress: { phase: 'up', done: sent + batch.length, total } });
     }
+    await db.setMeta('syncSent', sentMods);   // before sending: the answer can get lost (iOS suspends the app)
     const r = await api('POST', 'push', { since: st.since, records: batch });
     for (const a of r.accepted) {
       const k = `${a.kind}:${a.id}`;
