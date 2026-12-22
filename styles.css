@@ -155,8 +155,6 @@ body.ready #splash { opacity: 0; pointer-events: none; transition: opacity .3s c
 .dateblock .ask { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; font-size: 15px; line-height: 20px; color: var(--ink-2); text-align: left; padding: 6px 0; }
 .dateblock .ask b { color: var(--ink); font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
 
-/* Today's two halves: one under the other on a phone, side by side on a laptop (see the end of the file) */
-.t-aside, .t-main { display: contents; }
 .cards { display: grid; gap: 10px; margin-top: var(--s5); }
 .card {
   display: flex; flex-direction: column; min-height: 128px; padding: 16px 18px 14px; border-radius: 22px;
@@ -170,6 +168,8 @@ body.ready #splash { opacity: 0; pointer-events: none; transition: opacity .3s c
 .card .ex { margin-top: 6px; font-size: 15px; line-height: 21px; overflow-wrap: anywhere;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .card .foot { display: flex; align-items: center; gap: var(--s3); margin-top: auto; padding-top: var(--s4); font-size: 14px; line-height: 18px; font-weight: 500; }
+.card .foot .meta { display: contents; }
+.card .foot .jn { display: none; }   /* the colour says it; the laptop's rows spell it out */
 .card .foot .where { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
 .card .foot .where span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card .foot .marks { margin-left: auto; display: inline-flex; gap: 6px; }
@@ -774,7 +774,7 @@ html[data-nav="fade"]::view-transition-old(root) { animation: vt-hold .18s linea
 
 /* ---------------------------------------------------------------- laptop and desktop (1024 px and wider)
    The phone layout stays as it is underneath. On a wide screen the views move into a sidebar on the left,
-   pages widen to use the room (Today in two columns, the year in four, a month beside its day), the
+   everything else is one wide column (after Day One for Mac: a slim header, then full-width rows), the
    editor keeps a comfortable line length, and sheets open as dialogs in the middle instead of rising
    from the bottom. */
 #rail { display: none; }
@@ -796,31 +796,90 @@ html[data-nav="fade"]::view-transition-old(root) { animation: vt-hold .18s linea
   #rail ul a:hover { background: var(--paper-2); color: var(--ink); }
   #rail ul a[aria-current] { background: var(--ink); color: var(--paper); }
 
-  #view { max-width: 880px; padding-top: 28px; padding-bottom: 64px; }
-  #view:has(.t-aside), #view:has(.ygrid), #view:has(.mbody) { max-width: 1160px; }
+  /* one wide column, the same width and left edge on every page */
+  #view { max-width: 1040px; padding-top: 28px; padding-bottom: 64px; }
   body[data-page="entry"] #view { max-width: 800px; }
   body[data-page="map"] #view { max-width: none; }
 
-  /* Today: the sidebar has the views, so the header keeps only its greeting */
+  /* Today and Timeline: title and view switch on one line, then the date as a band, then the list.
+     The sidebar has New entry and Timeline, so the + and the "All" pill go. */
+  body[data-page="today"] #view { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--s6); align-content: start; }
+  .t-body { grid-column: 1 / -1; min-width: 0; }
   .t-greet h1 { font-size: 28px; line-height: 34px; }
   .t-greet .hbtns { display: none; }
-  .t-body:has(.t-aside) { display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 0 56px; align-items: start; }
-  .t-aside { display: block; position: sticky; top: 24px; }
-  .t-main { display: block; min-width: 0; }
-  .t-main > .cards { margin-top: var(--s6); }
-  .t-main .cards { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
-  .cards > .dayhead, .cards > .empty { grid-column: 1 / -1; }
-  .t-main .empty { padding-top: var(--s8); }
-  .t-main .otd:first-child { margin-top: 0; }
+  .filters { margin-top: 0; }
+  .filters .round, .filters [data-filter="all"], .filters:has([data-filter="all"][aria-pressed="true"]) { display: none; }
 
-  /* Calendar: the year in four columns; a month with the chosen day's entries beside it */
+  .dateblock { align-items: center; margin-top: var(--s5); padding-bottom: var(--s5); }
+  .dateblock > div:first-child { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--s4); align-items: center; }
+  .dateblock .dd { grid-row: 1 / 3; margin: 0 0 0 -3px; font-size: 76px; line-height: 64px; }
+  .dateblock .wd { grid-column: 2; grid-row: 1; align-self: end; }
+  .dateblock .mm { grid-column: 2; grid-row: 2; align-self: start; font-size: 28px; line-height: 32px; }
+  .dateblock .side { align-self: center; align-items: flex-end; min-width: 0; padding: 0; border: 0; text-align: right; }
+  .dateblock .ask { align-items: flex-end; text-align: right; }
+  .dateblock .temp { font-size: 24px; line-height: 30px; }
+  .dateblock .place { max-width: 320px; }
+
+  /* the prompt: a strip, the question on the left and what to do with it on the right */
+  .tp { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--s7); padding: 18px 20px; }
+  .tp-head { grid-column: 1; justify-content: flex-start; }
+  .tp-q { grid-column: 1; margin-top: 6px; font-size: 22px; line-height: 28px; max-width: 60ch; }
+  .tp-by { grid-column: 1; }
+  .tp-acts { grid-column: 2; grid-row: 1 / span 3; margin: 0; }
+  .tp-all { margin-left: var(--s3); }
+
+  /* entries as rows: the time on a tile in the journal's colour, then title, text and
+     journal · place, with photos or the memo's length at the end of the row */
+  .cards { grid-template-columns: minmax(0, 1fr); gap: 0; margin-top: var(--s4); }
+  .cards > .empty { padding-top: var(--s8); }
+  .card.field {
+    position: relative; display: grid; grid-template-columns: 84px minmax(0, 1fr) auto; grid-auto-rows: auto; column-gap: var(--s5); align-items: start; align-content: start;
+    min-height: 0; margin: 0 -12px; padding: 16px 12px; border-radius: 16px; background: transparent; color: var(--ink); box-shadow: none;
+  }
+  .card + .card::before { content: ''; position: absolute; top: 0; left: 116px; right: 12px; border-top: 1px solid var(--rule); }
+  .card .top, .card .foot { display: contents; }
+  .card .time { grid-column: 1; grid-row: 1 / span 3; display: grid; place-items: center; height: 56px; border-radius: 14px; background: var(--j); color: var(--on-j); line-height: 20px; font-weight: 600; }
+  .card h2 { grid-column: 2; font-size: 19px; line-height: 25px; -webkit-line-clamp: 2; }
+  .card .ex { grid-column: 2; margin-top: 3px; line-height: 22px; color: var(--ink-2); max-width: 75ch; }
+  .card .foot .meta { grid-column: 2; display: flex; align-items: center; gap: var(--s3); min-width: 0; margin-top: 6px; font-size: 14px; line-height: 20px; font-weight: 400; color: var(--ink-3); }
+  .card .foot .jn { display: inline; font-weight: 500; color: var(--ink-2); }
+  .card .foot .where .ic { width: 15px; height: 15px; }
+  .card .foot .marks { grid-column: 3; grid-row: 1 / span 3; align-items: center; gap: var(--s3); margin: 0; min-height: 56px; font-size: 14px; font-weight: 500; color: var(--ink-2); }
+  .card .foot .thumbs { gap: 6px; }
+  .card .foot .thumbs img { width: 64px; height: 64px; margin: 0; border: 0; border-radius: 12px; background: var(--paper-2); }
+  .card mark { background: color-mix(in srgb, var(--ochre) 38%, transparent); }
+  .sheet .card .foot .thumbs img:nth-child(n+2) { display: none; }   /* a dialog is narrow: one picture */
+  .card:active { transform: none; filter: none; background: var(--paper-2); }
+
+  .nudge { grid-template-columns: minmax(0, 1fr) auto; align-items: center; margin-top: var(--s7); padding: 14px 20px; }
+
+  /* Calendar: the year in four columns; a month as a wide, low grid with the chosen day underneath */
+  #view:has(.ygrid) > .pbar { display: none; }
+  .cal-head:has(.steps) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; column-gap: var(--s6); }
+  .cal-head:has(.steps) .wd, .cal-head:has(.steps) .big { grid-column: 1; }
+  .cal-head .big { font-size: 64px; }
+  .cal-head .big.month { font-size: 52px; }
+  .cal-head:has(.steps) .row { grid-column: 2; grid-row: 1 / 3; padding-bottom: 10px; }
   .ygrid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
   .mini i { width: 22px; height: 22px; }
-  #view:has(.mbody) { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 0 48px; align-items: start; }
-  #view:has(.mbody) > .pbar, #view:has(.mbody) > .cal-head { grid-column: 1 / -1; }
-  #view:has(.mbody) > .dpanel { grid-column: 2; grid-row: 3; margin-top: var(--s5); position: sticky; top: 72px; }
-  .dpanel .cards { grid-template-columns: minmax(0, 1fr); }
-  .mday { aspect-ratio: 1 / .82; }
+  .wkrow, .mgrid { gap: 6px; }
+  .mday { aspect-ratio: auto; height: 72px; }
+  .dpanel { margin-top: var(--s7); }
+
+  .ptiles { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+
+  /* Prompts and Settings: the sidebar is the way out, and their title matches Today's */
+  #view:has(.ptiles) > .pbar, body[data-page="settings"] .pbar, body[data-page="search"] #view [data-act="back"] { display: none; }
+  #view:has(.ptiles) > .cal-head .wd, body[data-page="settings"] .cal-head .wd { display: none; }
+  #view:has(.ptiles) > .cal-head .big, body[data-page="settings"] .cal-head .big { margin: 0 0 4px; font-size: 28px; line-height: 34px; font-weight: 600; letter-spacing: -.01em; text-transform: none; }
+
+  .sbar { padding-left: var(--gutter); padding-right: var(--gutter); }
+
+  /* Timeline: headings and rules keep to the column */
+  .tl-mh { margin-left: 0; margin-right: 0; padding-left: 12px; padding-right: 12px; border-radius: 0 0 10px 10px; }
+  .tl-r::before { right: var(--gutter); }
+  .tl-x { max-width: 75ch; }
+  .dayhead { margin-left: 0; margin-right: 0; }
 
   /* the editor: a calm column */
   .ed-text { min-height: 50vh; }
@@ -838,6 +897,7 @@ html[data-nav="fade"]::view-transition-old(root) { animation: vt-hold .18s linea
 /* pointer affordances, wherever there's a mouse */
 @media (hover: hover) and (pointer: fine) {
   .card:hover, .ytile:not(.blank):hover { filter: brightness(1.04); }
+  @media (min-width: 1024px) { .card.field:hover { filter: none; background: var(--paper-2); } }
   .ytile.blank:hover, .mday:not(.field):hover, .opt:hover, .tl-r:hover { background-color: var(--paper-2); }
   .pill:not([aria-pressed="true"]):not(.solid):hover, .round.outline:hover { background: var(--paper-2); }
 }
