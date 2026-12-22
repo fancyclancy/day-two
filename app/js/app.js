@@ -317,6 +317,7 @@ async function refreshHere(ask = false) {
 // a reminder to make a backup.
 const FILTERS = [['today', 'Today'], ['week', 'This week'], ['all', 'All']];
 let filter = sessionStorage.getItem('daytwo.filter') || 'today';
+const wideMQ = matchMedia('(min-width: 1024px)');   // the sidebar layout (end of styles.css)
 let freshId = null;   // the entry just written: its card springs in once
 
 function greeting() {
@@ -350,7 +351,7 @@ function cardHTML(e, j, { snippet = null } = {}) {
   return `<a class="card field j-${j.color}${e.id === freshId ? ' fresh' : ''}" href="#/e/${e.id}">
     <div class="top"><h2>${title ? h(title) : '<span class="untitled">Untitled</span>'}</h2><span class="time">${h(timeOf(e.at))}</span></div>
     ${ex ? `<p class="ex">${ex}</p>` : ''}
-    <div class="foot">${place ? `<span class="where">${icon('pin')}<span>${h(place)}</span></span>` : ''}${marks ? `<span class="marks">${marks}</span>` : ''}</div>
+    <div class="foot"><span class="meta"><span class="jn">${h(j.name)}</span>${place ? `<span class="where">${icon('pin')}<span>${h(place)}</span></span>` : ''}</span>${marks ? `<span class="marks">${marks}</span>` : ''}</div>
   </a>`;
 }
 // cards under day headings, newest first
@@ -404,7 +405,7 @@ async function backupNudgeHTML(total) {
   if (!since || now - since < (last ? 30 : 7) * DAY) return '';
   const days = Math.floor((now - last) / DAY);
   return `<div class="nudge" role="note">
-    <div><b>Time for a backup</b><p>${last ? `Your last backup was ${plural(days, 'day')} ago.` : 'You haven\'t made a backup yet.'} Your journal lives only on this phone.</p></div>
+    <div><b>Time for a backup</b><p>${last ? `Your last backup was ${plural(days, 'day')} ago.` : 'You haven\'t made a backup yet.'} ${sync.on() ? 'A backup is a copy you keep yourself.' : 'Your journal lives only on this device.'}</p></div>
     <div class="acts"><button class="pill sm solid" data-act="backup">Back up now</button><button class="pill sm" data-act="snooze">Later</button></div></div>`;
 }
 
@@ -424,7 +425,7 @@ function rowText(e) {
   if (!title && !body && memos.length) { title = memos.length > 1 ? `${memos.length} voice memos` : 'Voice memo'; body = memos.map(m => m.transcript).filter(Boolean).join(' '); }
   if (!title && !body && pics.length) title = pics.length > 1 ? `${pics.length} photos` : 'Photo';
   if (!title && lead) return { lead: '', title: lead, body: '' };
-  return { lead, title, body: body.replace(/\s+/g, ' ').slice(0, 200) };
+  return { lead, title, body: clip(body.replace(/\s+/g, ' '), wideMQ.matches ? 320 : 200) };
 }
 function tlRowHTML(e, j, first, today) {
   const t = rowText(e);
@@ -502,19 +503,21 @@ async function viewToday() {
   else {
     const list = filter === 'today' ? todays : await entriesFor(filter);
     const cards = !list.length ? emptyHTML(filter, total) : filter === 'today' ? list.map(e => cardHTML(e, jOf(e.journalId))).join('') : groupedCards(list, jOf, { count: true });
-    // two halves: on a phone they run one under the other (display: contents); on a laptop the date,
-    // prompt and backup reminder stand in a column on the left, the entries on the right
-    body = `<div class="t-aside"><section class="dateblock" aria-label="Today">
+    // one column everywhere: date, prompt, entries. The backup reminder comes before the entries on a
+    // phone and after them on a laptop, where the entries should start as high as they can
+    const nudge = await backupNudgeHTML(total), wide = wideMQ.matches;
+    body = `<section class="dateblock" aria-label="Today">
         <div><div class="wd">${h(weekday(now))}</div><div class="dd">${new Date(now).getDate()}</div><div class="mm">${h(monthName(now))}</div></div>
         ${weatherSide(hereCache(), perm)}
       </section>
       ${filter === 'today' ? await promptCardHTML(todays) : ''}
-      ${await backupNudgeHTML(total)}</div>
-      <div class="t-main"><div class="cards">${cards}</div>
-      ${filter === 'today' ? await onThisDayHTML(jOf) : ''}</div>`;
+      ${wide ? '' : nudge}
+      <div class="cards">${cards}</div>
+      ${filter === 'today' ? await onThisDayHTML(jOf) : ''}
+      ${wide ? nudge : ''}`;
   }
   view().innerHTML = `
-    <header class="t-greet"><div><h1>${greeting()}</h1><p>${todays.length ? `${plural(todays.length, 'entry', 'entries')} today` : 'Nothing written yet today'}</p></div>
+    <header class="t-greet"><div><h1>${filter === 'all' && wideMQ.matches ? 'Timeline' : greeting()}</h1><p>${filter === 'all' && wideMQ.matches ? plural(total, 'entry', 'entries') : todays.length ? `${plural(todays.length, 'entry', 'entries')} today` : 'Nothing written yet today'}</p></div>
       <nav class="hbtns" aria-label="Views">
         <a class="round outline" href="#/search" aria-label="Search">${icon('search', 19)}</a>
         <a class="round outline" href="#/cal/${new Date(now).getFullYear()}" aria-label="Calendar">${icon('cal', 19)}</a>
@@ -2248,6 +2251,7 @@ function markRail() {
 // ------------------------------------------------------------------ boot
 async function boot() {
   buildRail();
+  wideMQ.addEventListener('change', () => { if (document.body.dataset.page === 'today' && !openSheet) viewToday(); });
   setupGestures();
   addEventListener('scroll', () => document.body.classList.toggle('scrolled', scrollY > 4), { passive: true });
   try {
