@@ -74,6 +74,7 @@ export async function journals() {
   return journalCache = all.sort((a, b) => a.order - b.order);
 }
 export async function journal(id) { const all = await journals(); return all.find(j => j.id === id) || all[0]; }
+export const journalNow = (id) => journalCache?.find(j => j.id === id) || null;   // without waiting: once they've been read
 export async function saveJournal(j, { quiet = false } = {}) {
   if (!quiet) j.mod = Date.now();
   await done((await store('journals', 'readwrite')).put(j));
