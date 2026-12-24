@@ -51,7 +51,26 @@ const STANDALONE = matchMedia('(display-mode: standalone)').matches || navigator
 const BROWSER_EDGE = !STANDALONE && (/iP(hone|ad|od)/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1));
 const OWN_HISTORY = STANDALONE && navigator.maxTouchPoints > 0;
 const MOBILE_NAV = () => innerWidth < 1100;
-function nav(hash) { if (OWN_HISTORY) location.replace(hash); else location.hash = hash; }
+// Where the app is. In the Home Screen app the page's address never changes: iOS can forget the microphone
+// (and location) permission each time a Home Screen app's address does, even just the part after #
+// (WebKit bug 215884), so every new entry brought the prompts back. The place is kept here instead, and in
+// sessionStorage so a reload (a new release, or iOS reclaiming memory) comes back to it.
+const AT_KEY = 'daytwo.at';
+let at = location.hash;
+if (OWN_HISTORY) {
+  if (!at) try { at = sessionStorage.getItem(AT_KEY) || ''; } catch {}
+  setAt(at);
+  if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+}
+function setAt(hash) { at = hash; try { sessionStorage.setItem(AT_KEY, hash); } catch {} }
+const here = () => (OWN_HISTORY ? at : location.hash) || '#/';
+function replaceHash(hash) { if (OWN_HISTORY) setAt(hash); else history.replaceState(null, '', hash); }
+function nav(hash) {
+  if (!OWN_HISTORY) { location.hash = hash; return; }
+  if (hash === here()) return;
+  setAt(hash);
+  setTimeout(onHashChange, 0);   // after the caller is done, as a hashchange event would be
+}
 
 let pageX = 0, settleTimer = null, backTarget = null;
 function placePage(x, ms = 0) {
@@ -92,14 +111,14 @@ const routes = [
   [/^#\/settings$/, () => viewSettings()],
   [/^#\/prompts$/, () => viewPrompts()],
   [/^#\/prompts\/(\w+)$/, (m) => viewPack(m[1])],
-  [/^#\/new\?/, () => { const link = location.hash; swapHash('#/'); viewToday(); openLink(link); }],
+  [/^#\/new\?/, () => { const link = here(); swapHash('#/'); viewToday(); openLink(link); }],
 ];
 // how deep a page sits: Today 0, year, map, search, settings and prompts 1, month and a prompt pack 2, entry 3,
 // an entry's place on the map 4 (deeper slides in from the right)
 const depth = (hash) => /^#\/map\/./.test(hash) ? 4 : /^#\/prompts\/./.test(hash) ? 2 : /^#\/(map|search|settings|prompts)/.test(hash) ? 1 : /^#\/e\//.test(hash) ? 3 : /^#\/cal\/\d{4}-\d{2}$/.test(hash) ? 2 : /^#\/cal/.test(hash) ? 1 : 0;
-const navStack = [location.hash || '#/'];
+const navStack = [here()];
 const scrollMem = new Map();
-let lastHash = location.hash || '#/';
+let lastHash = here();
 let cleanup = null;
 // a page can ask for one thing once it's in place and scrolled (the year view centres its month);
 // it's told whether a back navigation restored an earlier scroll position
@@ -113,7 +132,7 @@ async function route() {
   closeSheet(true);
   landing = null;
   view().onclick = view().onpointerdown = view().onchange = null;
-  const hash = location.hash || '#/';
+  const hash = here();
   for (const [re, fn] of routes) {
     const m = hash.match(re);
     if (!m) continue;
@@ -143,11 +162,11 @@ function snapshotPage(hash) {
 function goBack(fromSwipe = false) {
   if (navStack.length > 1) {
     expectBack = true; swipeBack = fromSwipe;
-    if (OWN_HISTORY) location.replace(navStack[navStack.length - 2]); else history.back();
+    if (OWN_HISTORY) nav(navStack[navStack.length - 2]); else history.back();
   } else go(backTarget || '#/', fromSwipe ? 'none' : 'back').then(() => { if (fromSwipe) endBackDrag(); });
 }
 async function onHashChange() {
-  const hash = location.hash || '#/';
+  const hash = here();
   const fromSwipe = swipeBack; swipeBack = false;
   const instant = skipAnim || fromSwipe; skipAnim = false;
   snapshotPage(lastHash);
@@ -181,14 +200,14 @@ async function transition(dir, fn) {
 async function go(hash, dir) {
   snapshotPage(lastHash);
   scrollMem.set(lastHash, scrollY);
-  history[OWN_HISTORY ? 'replaceState' : 'pushState'](null, '', hash);
+  if (OWN_HISTORY) setAt(hash); else history.pushState(null, '', hash);
   if (dir === 'back' || dir === 'none') navStack.splice(0, navStack.length, hash); else navStack.push(hash);
   lastHash = hash;
   await transition(dir, async () => { await route(); window.scrollTo(0, 0); land(false); });
 }
 // change the page's address without a navigation (a calendar stepping to the next month)
 function swapHash(hash) {
-  history.replaceState(null, '', hash);
+  replaceHash(hash);
   navStack[navStack.length - 1] = hash;
   lastHash = hash;
 }
@@ -225,7 +244,7 @@ function setupGestures() {
   const stop = () => { document.removeEventListener('touchmove', onMove); g = null; };
   document.addEventListener('touchstart', (e) => {
     stop();
-    if (!MOBILE_NAV() || e.touches.length > 1 || depth(location.hash) === 0 || $('.sheet-wrap') || $('#viewer') || lock.isLocked()) return;
+    if (!MOBILE_NAV() || e.touches.length > 1 || depth(here()) === 0 || $('.sheet-wrap') || $('#viewer') || lock.isLocked()) return;
     const t = e.touches[0];
     if (BROWSER_EDGE && t.clientX < 24) { browserSwipeAt = performance.now(); return; }
     if (ownsSideways(e.target) && document.activeElement === e.target) return;   // a focused field keeps its own drags
@@ -852,7 +871,7 @@ async function viewMap(focusId) {
     }
     mapFitted = true;
     if (!located.length) showNote('No places yet', settings.autoLocation
-      ? 'Entries you write with a place show up here. Day Two adds where you are when you start an entry.'
+      ? 'Entries you write with a place show up here. Day Two adds where you are when it can do so without asking; otherwise tap Add place in the entry.'
       : 'Entries with a place show up here. Add one from the place button at the top of an entry.');
   }
 
@@ -887,20 +906,14 @@ async function newEntry({ record = false, at = Date.now(), journalId = null, pro
   if (settings.autoLocation && Math.abs(Date.now() - at) < 3 * 3600e3) await autoLocate(e);
   nav(`#/e/${e.id}`);
 }
-// A Home Screen app on iOS gets no lasting location permission: every getCurrentPosition can bring up
-// iOS's "Allow location?" prompt again. So a new entry doesn't ask each time: it takes the last fix if it
-// is under an hour old, and iOS is asked on its own at most once an hour (a refusal waits a day).
-// Where permission really is granted (desktop, Android, or "Allow" in iOS Settings) nothing prompts, so
-// it always gets a fresh fix.
-const ASKED_KEY = 'daytwo.locAsked';
+// A new entry never brings up a location prompt. Where permission is really granted it takes a fresh fix;
+// anywhere else (a Home Screen app on iOS gets no lasting permission, so any request can prompt again) it
+// takes the last fix if that is under an hour old, and otherwise starts without a place. "Add place" in the
+// entry, or the weather on Today, asks when tapped.
 async function autoLocate(e) {
   if (await geo.permission() === 'granted') return void locate(e);
-  const now = Date.now(), c = hereCache();
-  if (c?.loc && now - c.at < 3600e3) { e.loc = c.loc; e.weather = c.weather; return; }
-  let asked = null; try { asked = JSON.parse(localStorage.getItem(ASKED_KEY) || 'null'); } catch {}
-  if (asked && now - asked.at < (asked.denied ? DAY : 3600e3)) return;
-  try { localStorage.setItem(ASKED_KEY, JSON.stringify({ at: now })); } catch {}
-  locate(e);
+  const c = hereCache();
+  if (c?.loc && Date.now() - c.at < 3600e3) { e.loc = c.loc; e.weather = c.weather; }
 }
 // fill in place and weather for an entry (in the background; the editor updates if it's open)
 async function locate(e, { fresh = false } = {}) {
@@ -909,7 +922,6 @@ async function locate(e, { fresh = false } = {}) {
   e.locating = false;
   if (r === 'denied') {
     e.locDenied = true; paintSide(e);
-    try { localStorage.setItem(ASKED_KEY, JSON.stringify({ at: Date.now(), denied: true })); } catch {}
     return;
   }
   if (e.fromPhoto) { paintSide(e); return; }   // a photo brought its own place meanwhile
@@ -1870,7 +1882,7 @@ async function viewSettings() {
 
     <section class="sgroup" aria-labelledby="sg-p"><h2 id="sg-p">Place and weather</h2>
       <div class="opts">${sw('loc', settings.autoLocation, 'Add place to new entries')}</div>
-      <p class="note">Only your coordinates are sent, to OpenStreetMap for the place name and Open-Meteo for the weather. Your writing stays on this phone.</p></section>
+      <p class="note">New entries never stop to ask for your location. If the phone wants to ask first, tap Add place in the entry, or the weather on Today; entries in the next hour use the same place. Only your coordinates are sent, to OpenStreetMap for the place name and Open-Meteo for the weather. Your writing stays on this phone.</p></section>
 
     <section class="sgroup" aria-labelledby="sg-t"><h2 id="sg-t">Transcription</h2>
       <div class="opts">${sw('whisper', !!whisper?.on, 'Transcribe voice memos')}
@@ -2275,11 +2287,17 @@ async function boot() {
   });
   setTimeout(() => transcribe.pump(), 1500);
   // an entry link from an earlier session that was never written in: start on Today instead
-  if (/^#\/e\//.test(location.hash) && !(await db.entry(location.hash.slice(4)))) { history.replaceState(null, '', '#/'); navStack[0] = lastHash = '#/'; }
+  if (/^#\/e\//.test(here()) && !(await db.entry(here().slice(4)))) { replaceHash('#/'); navStack[0] = lastHash = '#/'; }
   // a reminder's notification opened the app at '#/new?…': start on Today and open the new entry over it
   let startLink = null;
-  if (/^#\/new\?/.test(location.hash)) { startLink = location.hash; history.replaceState(null, '', '#/'); navStack[0] = lastHash = '#/'; }
-  addEventListener('hashchange', onHashChange);
+  if (/^#\/new\?/.test(here())) { startLink = here(); replaceHash('#/'); navStack[0] = lastHash = '#/'; }
+  addEventListener('hashchange', () => {
+    if (!OWN_HISTORY) return onHashChange();
+    // only something outside the app sets the address there (iOS opening a link in the running app)
+    const hash = location.hash; if (!hash) return;
+    history.replaceState(null, '', location.pathname + location.search);
+    nav(hash);
+  });
   await route();
   land(false);
   if (startLink) openLink(startLink);
